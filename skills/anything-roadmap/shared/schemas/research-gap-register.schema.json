@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:research-gap-register:1.0",
+  "title": "research-gap-register",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "release_cycle_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "gap_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "candidate_claim": {
+            "type": "string",
+            "minLength": 1
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "OPEN",
+              "DISPUTED",
+              "RESOLVED",
+              "USER_DEFERRED"
+            ]
+          },
+          "evidence_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "disposition_ref": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "gap_id",
+          "candidate_claim",
+          "node_id",
+          "scope_ids",
+          "reason",
+          "status",
+          "evidence_ids",
+          "disposition_ref"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_cycle_id",
+    "gaps"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C02_SCOPE_IDS",
+    "C08_EVIDENCE_SUPPORT"
+  ]
+}

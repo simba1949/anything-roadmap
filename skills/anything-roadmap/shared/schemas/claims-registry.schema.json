@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:claims-registry:1.0",
+  "title": "claims-registry",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "release_cycle_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "execution_mode": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/execution_mode"
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "node_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "claim_text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "criticality": {
+            "enum": [
+              "core",
+              "supporting",
+              "optional"
+            ]
+          },
+          "evidence_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "verification_status": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/verification_status"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_assurance_level": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/independence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attestation_level": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/attestation"
+          },
+          "verification_mode": {
+            "enum": [
+              "LIVE_ORIGINAL",
+              "FIXTURE_REPLAY",
+              "NOT_EXECUTED"
+            ]
+          },
+          "rechecked_sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "evidence_id": {
+                  "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "accessed_at": {
+                  "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+                },
+                "retrieved_content_sha256": {
+                  "anyOf": [
+                    {
+                      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "support_location": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "notes": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "evidence_id",
+                "url",
+                "accessed_at",
+                "retrieved_content_sha256",
+                "support_location",
+                "notes"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "verification_notes": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "claim_id",
+          "node_id",
+          "claim_text",
+          "criticality",
+          "evidence_ids",
+          "verification_status",
+          "verified_at",
+          "verification_assurance_level",
+          "attestation_level",
+          "verification_mode",
+          "rechecked_sources",
+          "verification_notes"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "verification_status": {
+                  "enum": [
+                    "VERIFIED"
+                  ]
+                }
+              },
+              "required": [
+                "verification_status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "verified_at": {
+                  "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+                },
+                "evidence_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "rechecked_sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "evidence_id": {
+                        "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+                      },
+                      "url": {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      "accessed_at": {
+                        "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+                      },
+                      "retrieved_content_sha256": {
+                        "anyOf": [
+                          {
+                            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "support_location": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "notes": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "evidence_id",
+                      "url",
+                      "accessed_at",
+                      "retrieved_content_sha256",
+                      "support_location",
+                      "notes"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                },
+                "verification_assurance_level": {
+                  "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/independence"
+                },
+                "verification_mode": {
+                  "enum": [
+                    "LIVE_ORIGINAL",
+                    "FIXTURE_REPLAY"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_cycle_id",
+    "execution_mode",
+    "claims"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C06_CLAIM_ALIGNMENT",
+    "C08_EVIDENCE_SUPPORT",
+    "C09_FIXTURE_BOUNDARY"
+  ]
+}

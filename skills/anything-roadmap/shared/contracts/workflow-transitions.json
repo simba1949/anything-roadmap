@@ -1,0 +1,183 @@
+{
+  "contract_version": "1.0",
+  "proposal_id": "P2-B-1",
+  "status": "PROPOSED",
+  "states": [
+    "DRAFT_INTAKE",
+    "AWAITING_CONFIRMATION",
+    "BLOCKED_WAITING_USER",
+    "REQUIREMENT_CONFIRMED",
+    "PROJECT_INITIALIZED",
+    "RESEARCH_PHASE1",
+    "EVIDENCE_PHASE1",
+    "ARCHITECTURE_DESIGN",
+    "ARCHITECTURE_REVIEW",
+    "RESEARCH_PHASE2",
+    "EVIDENCE_PHASE2",
+    "AUTHORING",
+    "REVIEWING",
+    "MARKDOWN_APPROVED",
+    "HTML_BUILDING",
+    "HTML_VALIDATING",
+    "COMPLETED",
+    "COMPLETED_WITH_DEGRADATION",
+    "CHANGE_TRIAGE",
+    "AWAITING_REQUIREMENT_RECONFIRMATION",
+    "PAUSED",
+    "BLOCKED",
+    "CANCELLED"
+  ],
+  "cycle_transitions": {
+    "DRAFT_INTAKE": [
+      "AWAITING_CONFIRMATION",
+      "BLOCKED"
+    ],
+    "AWAITING_CONFIRMATION": [
+      "REQUIREMENT_CONFIRMED",
+      "BLOCKED_WAITING_USER",
+      "CANCELLED"
+    ],
+    "BLOCKED_WAITING_USER": [
+      "REQUIREMENT_CONFIRMED",
+      "CANCELLED"
+    ],
+    "REQUIREMENT_CONFIRMED": [
+      "PROJECT_INITIALIZED"
+    ],
+    "PROJECT_INITIALIZED": [
+      "RESEARCH_PHASE1",
+      "PAUSED"
+    ],
+    "RESEARCH_PHASE1": [
+      "EVIDENCE_PHASE1",
+      "PAUSED",
+      "BLOCKED"
+    ],
+    "EVIDENCE_PHASE1": [
+      "ARCHITECTURE_DESIGN",
+      "RESEARCH_PHASE1",
+      "BLOCKED"
+    ],
+    "ARCHITECTURE_DESIGN": [
+      "ARCHITECTURE_REVIEW",
+      "PAUSED"
+    ],
+    "ARCHITECTURE_REVIEW": [
+      "RESEARCH_PHASE2",
+      "ARCHITECTURE_DESIGN",
+      "AWAITING_REQUIREMENT_RECONFIRMATION",
+      "BLOCKED"
+    ],
+    "RESEARCH_PHASE2": [
+      "EVIDENCE_PHASE2",
+      "PAUSED",
+      "BLOCKED",
+      "ARCHITECTURE_DESIGN"
+    ],
+    "EVIDENCE_PHASE2": [
+      "AUTHORING",
+      "RESEARCH_PHASE2",
+      "AWAITING_REQUIREMENT_RECONFIRMATION",
+      "BLOCKED",
+      "ARCHITECTURE_DESIGN"
+    ],
+    "AUTHORING": [
+      "REVIEWING",
+      "ARCHITECTURE_DESIGN",
+      "RESEARCH_PHASE2",
+      "PAUSED"
+    ],
+    "REVIEWING": [
+      "MARKDOWN_APPROVED",
+      "AUTHORING",
+      "BLOCKED"
+    ],
+    "MARKDOWN_APPROVED": [
+      "HTML_BUILDING",
+      "CHANGE_TRIAGE"
+    ],
+    "HTML_BUILDING": [
+      "HTML_VALIDATING",
+      "MARKDOWN_APPROVED",
+      "BLOCKED"
+    ],
+    "HTML_VALIDATING": [
+      "COMPLETED",
+      "COMPLETED_WITH_DEGRADATION",
+      "HTML_BUILDING",
+      "MARKDOWN_APPROVED",
+      "BLOCKED"
+    ],
+    "COMPLETED": [],
+    "COMPLETED_WITH_DEGRADATION": [],
+    "CHANGE_TRIAGE": [
+      "AWAITING_REQUIREMENT_RECONFIRMATION",
+      "PROJECT_INITIALIZED",
+      "CANCELLED"
+    ],
+    "AWAITING_REQUIREMENT_RECONFIRMATION": [
+      "REQUIREMENT_CONFIRMED",
+      "CANCELLED",
+      "BLOCKED_WAITING_USER"
+    ],
+    "PAUSED": [],
+    "BLOCKED": [
+      "CANCELLED"
+    ],
+    "CANCELLED": []
+  },
+  "dynamic_resume_states": [
+    "PAUSED",
+    "BLOCKED"
+  ],
+  "cross_cycle_transitions": [
+    {
+      "from_state": "COMPLETED",
+      "new_request_state": "CHANGE_TRIAGE",
+      "effect": "NEW_REQUEST_CONTEXT",
+      "old_cycle_mutable": false
+    },
+    {
+      "from_state": "COMPLETED_WITH_DEGRADATION",
+      "new_request_state": "CHANGE_TRIAGE",
+      "effect": "NEW_REQUEST_CONTEXT",
+      "old_cycle_mutable": false
+    }
+  ],
+  "proposed_additions": [
+    {
+      "from_state": "RESEARCH_PHASE2",
+      "to_state": "ARCHITECTURE_DESIGN",
+      "guard": "ARCHITECTURE_FEEDBACK_RECORDED",
+      "invalidate": [
+        "architecture_approval",
+        "G2-R2",
+        "G3",
+        "G4"
+      ]
+    },
+    {
+      "from_state": "EVIDENCE_PHASE2",
+      "to_state": "ARCHITECTURE_DESIGN",
+      "guard": "ARCHITECTURE_FEEDBACK_RECORDED",
+      "invalidate": [
+        "architecture_approval",
+        "G2-R2",
+        "G3",
+        "G4"
+      ]
+    }
+  ],
+  "guards": {
+    "EVIDENCE_PHASE1->ARCHITECTURE_DESIGN": "G2-R1_PASS",
+    "ARCHITECTURE_REVIEW->RESEARCH_PHASE2": "ARCHITECTURE_BASELINE_APPROVED",
+    "EVIDENCE_PHASE2->AUTHORING": "G2_PASS",
+    "REVIEWING->MARKDOWN_APPROVED": "G3_PASS",
+    "MARKDOWN_APPROVED->HTML_BUILDING": "CURRENT_G3_AND_USER_NOTIFIED",
+    "HTML_VALIDATING->COMPLETED": "G4_PASS_NO_DEGRADATION",
+    "HTML_VALIDATING->COMPLETED_WITH_DEGRADATION": "G4_PASS_AND_EXPLICIT_RELEASE_DEGRADATION_CONFIRMATION",
+    "CHANGE_TRIAGE->PROJECT_INITIALIZED": "G1_CONFIRMED_FOR_NEW_REQUEST",
+    "REQUIREMENT_CONFIRMED->PROJECT_INITIALIZED": "G1_PASS"
+  },
+  "resume_rule": "Exact recorded resume_state; originating transition and current hashes/gates must remain legal. Never resume to PAUSED, BLOCKED or a completed cycle."
+}

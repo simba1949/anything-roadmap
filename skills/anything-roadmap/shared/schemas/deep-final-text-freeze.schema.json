@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:deep-final-text-freeze:1.0",
+  "title": "deep-final-text-freeze",
+  "$comment": "P5 Deep final text freeze record (v1.0).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "release_cycle_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "learning_map_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "learning_map_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "frozen_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "frozen_by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "const": "FROZEN"
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_cycle_id",
+    "learning_map_sha256",
+    "learning_map_bytes",
+    "frozen_at",
+    "frozen_by",
+    "status"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C07_HASH_BINDINGS",
+    "C18_DEEP_SHARD_PLAN"
+  ]
+}

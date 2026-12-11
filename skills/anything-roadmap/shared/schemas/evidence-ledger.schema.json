@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:evidence-ledger:1.0",
+  "title": "evidence-ledger",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "release_cycle_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "execution_mode": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/execution_mode"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "evidence_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "author_or_organization": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "enum": [
+              "OFFICIAL_DOC",
+              "STANDARD",
+              "PAPER",
+              "BOOK",
+              "COURSE",
+              "PRIMARY_CODE",
+              "ARTICLE",
+              "FIXTURE"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessed_at": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relevant_section": {
+            "type": "string",
+            "minLength": 1
+          },
+          "independence_group": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "authority_level": {
+            "enum": [
+              "PRIMARY",
+              "SECONDARY",
+              "UNKNOWN"
+            ]
+          },
+          "retrieval_method": {
+            "enum": [
+              "BROWSER",
+              "API",
+              "CLI",
+              "USER_FILE",
+              "FIXTURE"
+            ]
+          },
+          "retrieved_content_sha256": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_status": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/verification_status"
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "evidence_id",
+          "title",
+          "author_or_organization",
+          "source_type",
+          "url",
+          "published_at",
+          "updated_at",
+          "accessed_at",
+          "version",
+          "relevant_section",
+          "independence_group",
+          "authority_level",
+          "retrieval_method",
+          "retrieved_content_sha256",
+          "verification_status",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_cycle_id",
+    "execution_mode",
+    "evidence"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C08_EVIDENCE_SUPPORT",
+    "C09_FIXTURE_BOUNDARY"
+  ]
+}

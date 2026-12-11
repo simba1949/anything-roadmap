@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:learning-map:1.0",
+  "title": "learning-map",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "front_matter": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "map_id": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        "map_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "learning_object_type": {
+          "enum": [
+            "domain",
+            "topic",
+            "knowledge_point"
+          ]
+        },
+        "scope_level": {
+          "enum": [
+            "lite",
+            "standard",
+            "deep"
+          ]
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requirements_id": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        "requirements_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "architecture_id": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        "architecture_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        }
+      },
+      "required": [
+        "schema_version",
+        "map_id",
+        "map_version",
+        "title",
+        "learning_object_type",
+        "scope_level",
+        "language",
+        "requirements_id",
+        "requirements_sha256",
+        "architecture_id",
+        "architecture_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "type": {
+            "enum": [
+              "module",
+              "topic",
+              "knowledge_point"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "enum": [
+              "core",
+              "supporting",
+              "optional",
+              "frontier",
+              "experimental"
+            ]
+          },
+          "child_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "prerequisites": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "related_nodes": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "scope_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "learning_outcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "evidence_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "claim_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "parent_id",
+          "priority",
+          "child_ids",
+          "prerequisites",
+          "related_nodes",
+          "scope_ids",
+          "learning_outcomes",
+          "evidence_ids",
+          "claim_ids"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "claim_blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "node_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "claim_id",
+          "node_id",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "source_binding": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/binding"
+    }
+  },
+  "required": [
+    "schema_version",
+    "front_matter",
+    "nodes",
+    "claim_blocks",
+    "source_binding"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C04_NODE_GRAPH",
+    "C05_MAP_ALIGNMENT",
+    "C06_CLAIM_ALIGNMENT",
+    "C07_HASH_BINDINGS"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:learning-architecture:1.0",
+  "title": "learning-architecture",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "architecture_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "architecture_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requirements_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/node"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "architecture_id",
+    "architecture_version",
+    "requirements_sha256",
+    "nodes"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C02_SCOPE_IDS",
+    "C04_NODE_GRAPH"
+  ]
+}

@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:quality-policy:1.0",
+  "title": "quality-policy",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "policy_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage_reuse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": {"enum": ["AUTO_REUSE", "FORCE_RERUN", "FULL_REBUILD"]},
+        "rerun": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["G1", "G2", "G3", "G4", "intake", "research", "verify-evidence", "architecture", "author", "review", "build-html", "validate-html"]}
+        }
+      },
+      "if": {"properties": {"strategy": {"const": "FORCE_RERUN"}}},
+      "then": {"required": ["rerun"]},
+      "else": {"not": {"required": ["rerun"]}}
+    },
+    "scope_tier": {
+      "enum": [
+        "Lite",
+        "Standard",
+        "Deep"
+      ]
+    },
+    "review_profile": {
+      "enum": [
+        "LITE_SINGLE_REVIEW",
+        "STANDARD_DUAL_REVIEW",
+        "DEEP_SHARDED_DUAL_REVIEW"
+      ]
+    },
+    "assurance_tier": {
+      "enum": [
+        "STANDARD_ASSURANCE",
+        "HIGH_ASSURANCE"
+      ]
+    },
+    "risk_class": {
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH"
+      ]
+    },
+    "release_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "score_weights": {
+      "type": "object",
+      "properties": {
+        "knowledge_accuracy": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "knowledge_completeness": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "architecture_dependencies": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "depth_explanation": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "teaching_practice": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "learner_fit": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "feasibility": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "evidence_traceability": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "ai_maintainability": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "knowledge_accuracy",
+        "knowledge_completeness",
+        "architecture_dependencies",
+        "depth_explanation",
+        "teaching_practice",
+        "learner_fit",
+        "feasibility",
+        "evidence_traceability",
+        "ai_maintainability"
+      ],
+      "additionalProperties": false
+    },
+    "score_bands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "min_fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "max_fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "label",
+          "min_fraction",
+          "max_fraction"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 5
+    },
+    "review_attempt_limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "research_iteration_limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "architecture_feedback_iteration_limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "score_delta_third_review_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "score_spread_escalation_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "core_claim_verification_rate": {
+      "const": 1.0
+    },
+    "non_core_claim_sampling_rate": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "non_core_claim_sampling_minimum": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "calibration_required_by_tier": {
+      "type": "object",
+      "properties": {
+        "Lite": {
+          "type": "boolean"
+        },
+        "Standard": {
+          "type": "boolean"
+        },
+        "Deep": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "Lite",
+        "Standard",
+        "Deep"
+      ],
+      "additionalProperties": false
+    },
+    "calibration_min_defect_samples": {
+      "type": "object",
+      "properties": {
+        "Lite": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Standard": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Deep": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "Lite",
+        "Standard",
+        "Deep"
+      ],
+      "additionalProperties": false
+    },
+    "calibration_min_clean_samples": {
+      "type": "object",
+      "properties": {
+        "Lite": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Standard": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "Deep": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "Lite",
+        "Standard",
+        "Deep"
+      ],
+      "additionalProperties": false
+    },
+    "deep_shard_risk_factor_min": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "deep_shard_risk_factor_max": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "html_text_coverage_threshold": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "browser_test_requirement": {
+      "enum": [
+        "REQUIRED",
+        "MANUAL_ALLOWED",
+        "DEGRADATION_REQUIRES_CONFIRMATION"
+      ]
+    },
+    "allowed_degradations": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "BROWSER_NOT_EXECUTED",
+          "DEPENDENCY_GRAPH_TEXT_ONLY"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "deviation_record": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "deviation_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "affected_conditions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "confirmation": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/confirmation"
+          }
+        },
+        "required": [
+          "deviation_id",
+          "reason",
+          "affected_conditions",
+          "confirmation"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "deep_dimension_weights_version": {
+      "const": "rev7-baseline-score-weights"
+    },
+    "deep_report_scope_min_enabled": {
+      "type": "boolean"
+    },
+    "deep_scope_consensus_min_enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "policy_version",
+    "scope_tier",
+    "review_profile",
+    "assurance_tier",
+    "risk_class",
+    "release_threshold",
+    "score_weights",
+    "score_bands",
+    "review_attempt_limit",
+    "research_iteration_limit",
+    "architecture_feedback_iteration_limit",
+    "score_delta_third_review_threshold",
+    "score_spread_escalation_threshold",
+    "core_claim_verification_rate",
+    "non_core_claim_sampling_rate",
+    "non_core_claim_sampling_minimum",
+    "calibration_required_by_tier",
+    "calibration_min_defect_samples",
+    "calibration_min_clean_samples",
+    "deep_shard_risk_factor_min",
+    "deep_shard_risk_factor_max",
+    "html_text_coverage_threshold",
+    "browser_test_requirement",
+    "allowed_degradations",
+    "deviation_record"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope_tier": {
+            "enum": [
+              "Lite"
+            ]
+          }
+        },
+        "required": [
+          "scope_tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "review_profile": {
+            "const": "LITE_SINGLE_REVIEW"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope_tier": {
+            "enum": [
+              "Standard"
+            ]
+          }
+        },
+        "required": [
+          "scope_tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "review_profile": {
+            "const": "STANDARD_DUAL_REVIEW"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope_tier": {
+            "enum": [
+              "Deep"
+            ]
+          }
+        },
+        "required": [
+          "scope_tier"
+        ]
+      },
+      "then": {
+        "properties": {
+          "review_profile": {
+            "const": "DEEP_SHARDED_DUAL_REVIEW"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope_tier": {
+            "const": "Deep"
+          }
+        },
+        "required": [
+          "scope_tier"
+        ]
+      },
+      "then": {
+        "required": [
+          "deep_dimension_weights_version",
+          "deep_report_scope_min_enabled",
+          "deep_scope_consensus_min_enabled"
+        ]
+      }
+    }
+  ],
+  "x-semantic-checks": [
+    "C03_POLICY_VALUES",
+    "C01_CONFIRMATION_HASH"
+  ]
+}

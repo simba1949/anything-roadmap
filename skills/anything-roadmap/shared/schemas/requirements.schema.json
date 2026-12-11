@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:requirements:1.0",
+  "title": "requirements",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "requirements_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "project_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "learning_object_type": {
+      "enum": [
+        "domain",
+        "topic",
+        "knowledge_point"
+      ]
+    },
+    "learner_background": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goals": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "included_scope": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope_id",
+          "description",
+          "required"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "excluded_scope": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "depth": {
+      "enum": [
+        "introductory",
+        "basic",
+        "advanced",
+        "expert"
+      ]
+    },
+    "target_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "as_of_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "language": {
+      "type": "string",
+      "minLength": 1
+    },
+    "time_budget_hours": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "estimated_work": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope_tier": {
+      "enum": [
+        "Lite",
+        "Standard",
+        "Deep"
+      ]
+    },
+    "web_exports": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "masterpath": {
+          "oneOf": [
+            {"type": "boolean"},
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "title", "knowledge_point_ids"],
+                "properties": {
+                  "id": {"$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"},
+                  "title": {"type": "string", "minLength": 1},
+                  "knowledge_point_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {"$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"}
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "knowledge_base": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["concise", "full"]}
+        }
+      }
+    },
+    "execution_mode": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/execution_mode"
+    },
+    "confirmation": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/confirmation"
+    }
+  },
+  "required": [
+    "schema_version",
+    "requirements_id",
+    "project_id",
+    "title",
+    "learning_object_type",
+    "learner_background",
+    "goals",
+    "included_scope",
+    "excluded_scope",
+    "depth",
+    "target_version",
+    "as_of_date",
+    "language",
+    "time_budget_hours",
+    "estimated_work",
+    "scope_tier",
+    "execution_mode",
+    "confirmation"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "execution_mode": {
+            "enum": [
+              "PRODUCTION"
+            ]
+          }
+        },
+        "required": [
+          "execution_mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "confirmation": {
+            "properties": {
+              "kind": {
+                "const": "USER"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "x-semantic-checks": [
+    "C01_CONFIRMATION_HASH",
+    "C02_SCOPE_IDS"
+  ]
+}
