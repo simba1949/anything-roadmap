@@ -4,10 +4,10 @@
 
 ## 安装
 
-可通过 [skills.sh](https://www.skills.sh/) 把九个 Skill 安装到你要使用的项目。以下以 Codex 为例，在目标项目目录执行，将路径换成你的 anything-roadmap 仓库路径。
+可通过 [skills.sh](https://www.skills.sh/) 把九个 Skill 安装到你要使用的项目。在目标项目目录执行：
 
 ```bash
-npx skills add /path/to/anything-roadmap --agent codex --skill '*' --copy --yes
+npx skills add https://github.com/simba1949/anything-roadmap --skill '*' --copy --yes
 ```
 
 也可以请 Agent 完成项目级安装并检查九个 Skill 是否可用。生成图谱的环境需要 Python 3.13 和 `jsonschema`。运行真实浏览器验收时，Agent 还需要 Node.js 和本机 Chromium 或 Chrome。正式 HTML 可以直接离线打开。
