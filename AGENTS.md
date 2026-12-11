@@ -1,18 +1,80 @@
-# Repository instructions
+# anything-roadmap 仓库治理与 Agent 协作约定
 
-## File encoding
+> 本文规定在本仓库中执行开发、图谱生产、交付验收与独立评审时**必须遵守的硬约束与协作纪律**（面向 AI Agent、独立审查官与维护者）。项目介绍、安装方法与使用指南请查阅 [README.md](README.md)。
 
-- All text files created or modified in this repository must use UTF-8 encoding.
-- When a tool requires an explicit encoding, select UTF-8. Do not rely on the Windows system-default code page.
-- Preserve UTF-8 when reading, validating, formatting, or rewriting existing files.
+## 1. 文本编码与目录边界
 
-<!-- CODEGRAPH_START -->
-## CodeGraph
+- 所有文本文件均使用 UTF-8 编码（无 BOM、LF 换行）。
+- 仓库顶层目录各司其职，不得越界写入：
+  - `skills/`：九个 Skill 及运行时、Schema、合同、模板与规范的**唯一源码与安装源**。
+  - `examples/`：正式交付的案例与不可变历史版本目录。
+  - `docs/`：`docs/design-log/DESIGN-LOG-0.0.1.md` 保存汇总后的设计决策及理由。
+  - `scripts/`：仓库级开发封装与 Skill 分发构建/校验脚本。
+- **禁止污染约束**：
+  - 不得在仓库根目录创建 `tmp/`、`.agents/` 或测试锁文件（如 `skills-lock.json`）。
+  - 执行 `npx skills add` 实装验证时，必须在 `temp/` 下的隔离宿主目录进行，不得写入宿主全局 Skill 安装位置。
+- **外部引用边界**（依据 anthony 2026-12-11 决定）：
+  - 项目内文件禁止引用项目外部的文件，包括以 `..` 越出仓库根的相对路径与指向仓库外的绝对路径。
+  - 可以引用项目外部的 http(s) URL。
+  - 仓库外归档材料一经删除，不得再保留指向它的链接或路径，只能以纯文本注明删除事实与删除前记录值。
 
-In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
+## 2. 项目宪章
 
-- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
-- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
+设计、实现和验收领域地图、个人路线、课程包以及教学与学习评价时，须遵循以下立宪宗旨与四项核心约束。
 
-If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
-<!-- CODEGRAPH_END -->
+### 立宪宗旨
+
+以人为本，利用 AI 提升人的能力。
+
+### 核心设计与验收约束
+
+| 核心设计 | 必须做到 | 验收依据 |
+| --- | --- | --- |
+| **系统化学习** | 每项核心能力都能追溯到学习目标、全局位置和必要前置。课程覆盖诊断、讲解、练习、反馈、补救、迁移和复习。 | 从任一核心能力出发，都能找到对应任务、评分依据及补救路径。掌握结论须有复述、应用、迁移和保持证据。 |
+| **二八原则** | 先识别毕业任务必需的能力，再按依赖价值、使用频率和犯错代价排序。记录入选、跳过和延后的理由。 | 每项核心能力都有具体入选依据。必要前置得到保留，延后内容仍可在领域地图中找到。 |
+| **先整体后局部** | 进入局部课程前，学习者必须能够查看领域全貌及当前内容在全局中的位置。 | 从任一局部课程都能返回全局地图，找到所属模块、前置依赖及相关内容。 |
+| **实事求是** | 关键事实须有可追溯的来源，能力评价须有可核查的任务表现和评分依据。明确披露证据强度、不确定性及实际执行状态。 | 审查官能沿引用查到原始材料，沿评价查到学习者的实际表现。证据不足时标为 `INCONCLUSIVE`。 |
+
+### 验收判定
+
+- 工具检查全局入口、目标映射、来源和排序理由是否齐全；独立审查官判断前置关系是否合理、证据是否支撑结论以及练习是否真正检验能力。
+- 违反任一硬约束记为 `FAIL`，证据不足记为 `INCONCLUSIVE`；四项核心设计均有充分证据时方可记为 `PASS`。
+
+## 3. Skill 规范与分发完整性
+
+- 本仓库提供的九个 Skill 必须符合 [Agent Skills 规范](https://agentskills.io/)，并支持通过 [skills.sh](https://www.skills.sh/) 的 `npx skills add` 安装。
+- 任何对 `skills/` 目录结构、脚本、运行时、Schema、合同、模板或规范的增删改，均须同步维护 `scripts/validate_skill_dist.py` 资产清单，并在交付前通过 `--development` 校验（必要时在隔离目录补跑 `--distribution` 与 `--installed` 校验）。
+
+## 4. 案例版本与 HTML 交付硬约束
+
+- 仓库内案例统一存放于 `examples/<档位>/<案例目录>/`，档位使用 `Lite`、`Standard` 或 `Deep`。
+- 每个案例独立管理交付版本与发布索引：索引保存于 `releases/index.json`，各次交付保存于 `releases/releases-<版本号>/`（如 `examples/Standard/<案例目录>/releases/releases-0.0.1/`）。案例版本与 Skill 仓库分支分别管理。
+- 正式 HTML 交付规则：
+  1. 正式 HTML 必须直接放在发布版本根目录，命名为 `<已确认的案例名称>系统化学习图谱.html`；同一案例的各版本保持相同正式文件名。
+  2. `06-web/` 存放构建元数据，可保留一份原始 HTML；构建元数据与验收证据必须记录正式 HTML 的实际相对路径与 SHA-256。
+  3. 构建、渲染验收、Markdown 导出与 G4 均以当前版本的正式 HTML 为准；新版正式文件缺失时，即使 `06-web/` 中存在原始副本，验收也必须失败。
+  4. 发布新版本时必须保留所有历史交付物与冻结证据的原始字节，不得改写；读取历史版本时兼容其原有交付布局。
+
+## 5. 临时文件与工具运行约束
+
+- 开发、验证或临时测试产生的临时文件、脚本、缓存与运行产物统一存放于仓库根目录的 `temp/`（已被 `.gitignore` 忽略），验收收口后可整体清理。
+- 在 PowerShell 中，一律通过 `scripts/dev-python.ps1` 运行仓库内的 Python 脚本与 `pytest`；使用其他 shell 时，须将 `PYTHONPYCACHEPREFIX` 设置为仓库内 `temp/pycache/` 的绝对路径。
+- 当前工作树默认不包含测试目录 `temp/tests/`；如需从历史基线恢复并运行 `pytest`，显式指定缓存与临时目录：
+
+```powershell
+.\scripts\dev-python.ps1 -X utf8 -m pytest temp/tests -q -o cache_dir=temp/pytest-cache --basetemp temp/pytest-runs
+```
+
+## 6. 任务交付与独立复验协议
+
+- **交付要求**：交付新增或修复任务时，必须附实现方自验结果及一段可直接复制交给独立审查官的复验提示词。提示词须注明：待审基线、验收标准、变更文件、证据路径、关键文件 SHA-256、复现命令与预期结果，并如实列明未执行项及阻塞原因。
+- **独立复验**：独立审查官须在隔离副本中复验，逐项给出 `PASS`、`FAIL` 或 `INCONCLUSIVE` 并附问题位置与证据；独立复验通过后方可登记为验收通过。
+- **评审结论与后续提示词**：每次评审完成后，评审方应随结论提供一段可直接复制的提示词：
+  - `PASS`：除项目已到终态外，提供下一步操作提示词，明确可推进工作与验收条件。
+  - `FAIL`：提供整改提示词，列明待修问题、证据、修改范围与复验条件。
+  - `INCONCLUSIVE`：提供补证与复验提示词，列明待确认事项与判定条件。
+
+## 7. Git 提交与推送
+
+- Agent 禁止主动执行 `git commit` 或 `git push`，也不得通过脚本、别名或自动化流程间接执行。每项操作均须获得用户明确授权。
+- 用户授权提交仅允许执行 `git commit`。执行 `git push` 须取得该操作的明确授权。

@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:deep-shard-plan:1.5",
+  "title": "deep-shard-plan",
+  "$comment": "P5 Deep sharded review plan (v1.5); created by P5 stage 1.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.5"
+    },
+    "release_cycle_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "shards": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "shard_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "node_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids",
+            "minItems": 1
+          },
+          "knowledge_point_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "risk_factor": {
+            "type": "string",
+            "pattern": "^(?:0\\.[1-9][0-9]{0,5}|1\\.0{1,6})$"
+          },
+          "weight_numerator": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "boundary_dependencies": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          }
+        },
+        "required": [
+          "shard_id",
+          "title",
+          "node_ids",
+          "knowledge_point_count",
+          "risk_factor",
+          "weight_numerator",
+          "boundary_dependencies"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "global_review": {
+      "type": "object",
+      "properties": {
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "SCOPE_BOUNDARY",
+              "CROSS_SHARD_DEPENDENCY",
+              "EVIDENCE_TRACEABILITY",
+              "LEARNING_PATH_INTEGRITY",
+              "DUPLICATION_CHECK"
+            ]
+          },
+          "minItems": 5,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "assigned_node_ids": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids",
+          "minItems": 1
+        }
+      },
+      "required": [
+        "required_checks",
+        "assigned_node_ids"
+      ],
+      "additionalProperties": false
+    },
+    "input_hashes": {
+      "type": "object",
+      "properties": {
+        "requirements_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "architecture_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "scope_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "quality_policy_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "learning_map_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "final_text_freeze_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        }
+      },
+      "required": [
+        "requirements_sha256",
+        "architecture_sha256",
+        "scope_sha256",
+        "quality_policy_sha256",
+        "learning_map_sha256",
+        "final_text_freeze_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "g1_binding": {
+      "type": "object",
+      "properties": {
+        "confirmation_evidence_ref": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+        },
+        "confirmed_at": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+        },
+        "quality_policy_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "policy_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deep_report_scope_min_enabled": {
+          "type": "boolean"
+        },
+        "deep_scope_consensus_min_enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "confirmation_evidence_ref",
+        "confirmed_at",
+        "quality_policy_sha256",
+        "policy_version",
+        "deep_report_scope_min_enabled",
+        "deep_scope_consensus_min_enabled"
+      ],
+      "additionalProperties": false
+    },
+    "approval_hashes": {
+      "type": "object",
+      "properties": {
+        "architecture_request_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "architecture_report_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "architecture_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "scope_sha256": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        "accepted_at": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "architecture_request_sha256",
+        "architecture_report_sha256",
+        "architecture_sha256",
+        "scope_sha256",
+        "accepted_at"
+      ],
+      "additionalProperties": false
+    },
+    "aggregation": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "const": "APPROVED_DIMENSION_BLOCK"
+        },
+        "dimension_weights": {
+          "type": "object",
+          "properties": {
+            "knowledge_accuracy": {
+              "const": 18
+            },
+            "knowledge_completeness": {
+              "const": 18
+            },
+            "architecture_dependencies": {
+              "const": 14
+            },
+            "depth_explanation": {
+              "const": 12
+            },
+            "teaching_practice": {
+              "const": 12
+            },
+            "learner_fit": {
+              "const": 10
+            },
+            "feasibility": {
+              "const": 6
+            },
+            "evidence_traceability": {
+              "const": 6
+            },
+            "ai_maintainability": {
+              "const": 4
+            }
+          },
+          "required": [
+            "knowledge_accuracy",
+            "knowledge_completeness",
+            "architecture_dependencies",
+            "depth_explanation",
+            "teaching_practice",
+            "learner_fit",
+            "feasibility",
+            "evidence_traceability",
+            "ai_maintainability"
+          ],
+          "additionalProperties": false
+        },
+        "block_dimensions": {
+          "type": "object",
+          "properties": {
+            "SHARD": {
+              "const": [
+                "knowledge_accuracy",
+                "depth_explanation",
+                "teaching_practice",
+                "evidence_traceability"
+              ]
+            },
+            "GLOBAL": {
+              "const": [
+                "knowledge_completeness",
+                "architecture_dependencies",
+                "learner_fit",
+                "feasibility",
+                "ai_maintainability"
+              ]
+            }
+          },
+          "required": [
+            "SHARD",
+            "GLOBAL"
+          ],
+          "additionalProperties": false
+        },
+        "scope_denominator": {
+          "type": "object",
+          "properties": {
+            "SHARD": {
+              "const": 48
+            },
+            "GLOBAL": {
+              "const": 52
+            }
+          },
+          "required": [
+            "SHARD",
+            "GLOBAL"
+          ],
+          "additionalProperties": false
+        },
+        "weight_denominator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "release_threshold": {
+          "const": 90
+        },
+        "comparison": {
+          "const": "EXACT_RATIONAL_PERCENT_NO_ROUNDING"
+        },
+        "display_rounding": {
+          "const": "HALF_UP_TENTH"
+        },
+        "unreported_weight_policy": {
+          "const": "INCOMPLETE_NO_REALLOCATION"
+        }
+      },
+      "required": [
+        "method",
+        "dimension_weights",
+        "block_dimensions",
+        "scope_denominator",
+        "weight_denominator",
+        "release_threshold",
+        "comparison",
+        "display_rounding",
+        "unreported_weight_policy"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_cycle_id",
+    "shards",
+    "global_review",
+    "input_hashes",
+    "g1_binding",
+    "approval_hashes",
+    "aggregation"
+  ],
+  "additionalProperties": false,
+  "x-semantic-checks": [
+    "C18_DEEP_SHARD_PLAN",
+    "C07_HASH_BINDINGS",
+    "C19_DEEP_G1_BINDING"
+  ]
+}

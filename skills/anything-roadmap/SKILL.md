@@ -1,159 +1,87 @@
 ---
 name: anything-roadmap
-description: 基于公共 domain-map、学习目标、基础与约束，为具体学习者生成透明的个人能力路径和课程包；动态领域会先联网增量核验到当前日期并处置最新知识点候选。当用户要为自己制定学习路线、课程、入门或进阶计划时使用；面向所有人的完整领域大纲改用 anything-domain-map。
+description: 编排一个领域的完整学习图谱生产周期（需求确认、研究、证据验证、架构、正文、独立评审、HTML 构建与验收），负责状态机、门禁与受控写入；当用户要生成或更新一份可发布的学习图谱、或询问图谱周期为何卡住时使用；不负责代替其他角色研究、写作、评分或验收。
 ---
 
-# anything-roadmap
+# Anything Roadmap · 编排与状态
 
-为具体学习者把公共知识地图编译成个人能力路径和自学课程。AI 可以优化路径，但必须让学习者看见全局、取舍和调整理由。
+## 何时使用
 
-## 边界
+- 用户要求为一个领域/主题/知识点生成完整学习图谱（Markdown + HTML）。
+- 用户要求继续、恢复、阻塞处理或变更某个已有图谱周期。
+- 用户要求复用、按阶段或角色重跑、全量重建已有图谱。
+- 用户要求审计一个周期为什么没有通过门禁、为什么不能发布。
 
-- 要领域全貌、全链路大纲、知识体系，不涉及个人目标：使用 `anything-domain-map`。
-- 要实际上课、复习、评估或继续上次学习：使用 `anything-tutor`。
-- 本 skill 负责确认学习契约、生成个人路线与课程包，不把阅读进度当成掌握。
+不适用：只写一段解释、只调研一个事实、只改一页 HTML 外观（这些不构成图谱周期）。
+
+## 输入
+
+- 用户的学习目标、范围、深度、时间预算、语言、版本。
+- 项目目录：`<project>/project.json`、`<project>/releases/index.json`、`<project>/releases/<cycle>/`。
+- 共享合同：`shared/schemas/*.schema.json`、`shared/contracts/workflow-transitions.json`、`shared/templates/quality-policy.lite.json`、`shared/templates/quality-policy.standard.json`、`shared/templates/quality-policy.deep.json`。
+
+## 输出
+
+- `workflow-state.json` 与 `manifest.json` 的唯一受控更新（只经 `scripts/init_project.py`、`scripts/update_state.py`）。
+- 门禁结果（`scripts/check_gate.py`）、交接记录、周期总结。
+- 用户可见的阶段进度与阻塞原因。
 
 ## 不可违背
 
-1. **毕业任务驱动**：从真实任务的成功条件反推能力，不把知识点标题机械改写成“理解”。
-2. **全局始终可见**：所有个人路线必须引用完整 `domain-map`；被延后内容留在地图中并说明原因。
-3. **能力可观察**：能力节点写成“学习者能在什么条件下完成什么行为”。
-4. **二八有依据**：先判断目标必要性，再按依赖杠杆、使用频率和犯错代价排序，记录每个选择理由。
-5. **一个高价值确认点**：生成昂贵课程前让用户确认学习契约；确认后不中途逐模块审批。
-6. **教学闭环完整**：每项核心能力都有诊断、教学、练习、评分、错误和补救契约。
-7. **来源不是教学**：综合验证过的来源形成直接可学的内容；链接只承担证据和拓展作用。
-8. **路线正本不可被 tutor 静默改写**：运行时偏移写入 learner state，重大目标变化才重生成 roadmap。
-9. **产品入口是一等节点**：为软件、平台或工具制图时，用户能够直接配置、调用、观察或排障的正式功能必须独立出现；不能只用“自动化”“多平台”“高级功能”等抽象模块代替具体入口。
-10. **路线基于当前事实**：个性化不能只依赖领域的稳定知识结构；还必须核验截至明确日期的当前基线和最新变化，避免把已废弃路径当默认或漏掉改变毕业任务的新能力。
-11. **时效门禁先于契约**：动态领域每次运行都必须先完成联网增量刷新和“最新知识点候选处置表”。门禁未通过时，不得展示最终大纲、建立学习契约或声称资料为最新。
-12. **生成物可识别**：本层所有 Markdown（包括 `content/`）、JSON 和 HTML 都携带 `anything-roadmap`、`anything-roadmap` skill 名及 `https://github.com/simba1949/anything-roadmap`；HTML 必须显示可点击页脚。
+1. 两条工作流分开：工程建设状态只写 `docs/DEVELOPMENT-STATE.json`；图谱周期状态只写该周期的 `workflow-state.json`。任何一方都不得记录另一方字段。
+2. 状态只能经 `scripts/update_state.py` 变化；不得手改 `workflow-state.json`，不得跳过门禁，不得用自报的 `--gate NAME=PASS` 代替真实门禁（入口会重新执行已实现的检查）。
+3. 未过 G1 不得初始化项目；未过 G2 不得进入写作；未过 G3 不得构建可发布页面；未过 G4 不得宣布发布。
+4. 已完成的周期不可覆盖：变更走 `CHANGE_TRIAGE` → 新请求上下文，旧周期字节与评审保留。
+5. 每个动作先核对输入哈希与当前版本；哈希过期就重做受影响阶段，不沿用旧结论。
+6. 你不代替 Reviewer 打分，不代替 Verifier 判定来源，不手改正文或证据。
+7. 评审包与接纳记录只能由 `prepare-review` / `accept-review` 生成；不得手工拼装请求包、覆盖报告或补写 `acceptance.json`。
+8. 写入前入口会检查独占锁、未决事务与 state/manifest 绑定；出现 `PENDING_TRANSACTION_UNRESOLVED` 或 `WRITE_LOCK_HELD` 时先 `update_state.py recover`（Deep 接纳 pending 走 `recover-acceptance`，普通事务 binding pending 走 `recover-binding`），不得删锁、删待提交记录或另写一份状态绕过。`recover` 会在写锁内重验全部产物字节、候选合同/历史与原迁移守卫；输入已过期时它拒绝提交并保留 pending，此时必须按失败原因重做受影响阶段，不能手工补写状态。
+9. Deep 周期采用 `DEEP_SHARDED_DUAL_REVIEW`：正文定稿后须 `freeze-final-text` 冻结字节并 `prepare-deep-shards` 生成唯一规范分片计划（绑定最新已接纳 `PASS` 架构评审 C 与周期根 `quality-policy.json`）；任一 A/B 盲评一经接纳，禁止同周期计划换版或终稿冻结替换。详细协议见 `docs/specs/09-deep-sharded-review.md`。
 
-## 1. 获取公共地图
+## 工作流
 
-接受显式 `domain-map.json` 路径；否则在当前工作区寻找同领域最新兼容版本。若不存在且 `anything-domain-map` 可用，执行其工作流生成。无法获得正式地图时可以生成“待验证草案”，但必须显式降级，不能假装存在公共正本。
+0. **续做或重跑**：先读[阶段成果复用协议](docs/specs/01-workflow-and-state-machine.md#7-阶段成果复用协议)。启动、恢复、切换阶段、修订或开启新周期时，用 `scripts/check_gate.py --plan-reuse` 按实际版本重验历史成果。默认执行 `AUTO_REUSE`。用户要求重跑时，用 `--rerun` 指定范围，或选 `FULL_REBUILD`，记录用户原话或引用。按 `steps` 调度实际角色，遇到等待依赖的步骤先完成上游并复查。状态仍经原有守卫迁移。
+1. **需求**：调用 Intake 产出 `requirements.json` 与 `quality-policy.json` 草案，向用户呈现目标/范围/成本/规模/风险，取得明确确认。
+2. **初始化**：`python scripts/init_project.py --project <dir> --slug <slug> --title "..." --requirements <requirements.json>`（默认套用 Lite 模板策略）。
+3. **探索研究**：调用 Evidence Researcher，然后 Evidence Verifier；`python scripts/check_gate.py --cycle <cycle> --gate G2-R1`，再用 `scripts/update_state.py transition --to ARCHITECTURE_DESIGN --gate G2-R1=<实测结果>`。
+4. **架构**：调用 Architect 产出结构；`scripts/update_state.py transition --to ARCHITECTURE_REVIEW`，批准后进入 `RESEARCH_PHASE2`。
+5. **补研**：针对架构暴露的缺口再次研究/验证，`--gate G2-R2=...` 记录；`--gate G2=...` 后才可进入 `AUTHORING`。
+6. **写作**：调用 Map Author；`scripts/validate_map.py`、`scripts/validate_claims.py` 必须通过。
+7. **评审包**：`python scripts/update_state.py prepare-review --cycle <cycle> --request-id <REQ-ID> --review-type BLIND_REVIEW --assigned-node-ids <ID,ID> --package <允许输入> [--package ...]`；入口会拒绝越界路径、禁止材料（作者过程/前轮分数/其他报告）与未知节点，并冻结 `input_hashes`。最终盲评的 `--assigned-node-ids` 必须是批准架构的全部节点（不得只分配根 Module）。不要手工复制请求包。
+8. **盲评与接纳**：把冻结包交给独立 Reviewer；收到报告后用 `python scripts/update_state.py accept-review --cycle <cycle> --request-id <REQ-ID>` 接纳，入口校验请求/报告/哈希/覆盖并写 `acceptance.json`，生产周期缺该记录不得过 G3。
+9. **G3**：`scripts/check_gate.py --gate G3 --request-id <id>`；只认最终同哈希的独立 `BLIND_REVIEW` 评分，且必须覆盖全部架构节点（`G3_REVIEW_COVERAGE_NOT_FULL`）；`CLOSURE_AUDIT` 与 `ARCHITECTURE_REVIEW` 不能替代最终盲评。P0/P1 关闭须由合法、独立、已请求、已接纳且绑定当前正文的 Closure Audit 证明，任意 JSON 里的 `closure_results` 不算证据。PASS 才能 `transition --to MARKDOWN_APPROVED`，并向用户通报即将构建页面。
+10. **构建**：页面信息架构只从批准结构投影。Web Builder 先读取 `docs/specs/10-learning-map-page-design.md`，确保默认采用深色主题、首页垂直平衡无底洞、工作台默认仅显示领域全景卡片网格且页脚贴底、点击左侧任意入口仅在右侧展示对应单面板、「学习路径」不提供下拉展开且切回一级视图时清除模块选中与展开态；再执行 `scripts/build_html.py --cycle <cycle>`，随后运行 `scripts/verify_render.py`、`scripts/verify_export.py` 与 `scripts/check_navigation.mjs`。不得为视觉效果改写正文、节点、依赖或证据状态。
+11. **G4**：Web Validator 在 `temp/` 下的隔离副本独立执行 `scripts/check_navigation.mjs` 与 H01–H11 核验（所有临时副本与证据统一放入 `temp/`，禁止新建 `tmp/`），再由编排角色执行 `scripts/check_gate.py --gate G4`；H06/H07/H10 无真实浏览器执行即 `NOT_EXECUTED`，策略为 `REQUIRED` 时直接拒绝。浏览器结论只能来自绑定当前 `html_sha256` 的执行证据文件（`verify_render --browser-evidence`，含 `checked_at`、`features` 与三档 `viewports`），G4 会回读该文件核对，只改 `render-verification.json` 的标签不会放行；降级必须提交 `07-validation/degradation-confirmation.json` 且由用户确认。PASS 后 `transition --to COMPLETED`，否则修复或记录降级并取得用户明确接受。
 
-新建或刷新公共地图时，加载并执行 `anything-research` 的“领域制图模式、深度=深”，明确完成两条独立研究轨：深度研究领域的稳定知识结构，并深度研究截至当前日期的最新状态与变化。这里的“执行”是实际使用可用联网能力完成搜索、全文阅读和验证，不是仅在计划中说将调用另一个 skill。research 层自行选择底层联网工具；不要把“搜索到网页”当成研究完成，也不要在面向学习者的进度说明中暴露工具路由。需要说明时只说“由 anything-research 深度研究领域结构与最新变化并验证证据”，除非用户正在排查联网工具本身。
+## 门禁速查
 
-阅读并执行 [references/freshness-gate.md](references/freshness-gate.md)。现有地图只能减少稳定结构的重复研究，不能跳过本次最新性检查：对动态领域，每次运行都要从地图的 `as_of` 增量核验到当前日期；缺少最新轨时重建该轨。不能用一次 README/版本说明扫描替代最新信息深度研究。
+| 门禁 | 何时 | 关键条件 |
+|---|---|---|
+| G1 | 初始化前 | 用户确认需求摘要；需求/策略合同合法；确认哈希绑定当前字节 |
+| G2-R1 | 探索研究后 | 原始来源复访；核心命题有支持；矛盾与缺口已记录 |
+| G2-R2 | 架构驱动补研后 | 新增/变化的核心命题重新验证；抽样计划与范围处置完整 |
+| G2 | 进入写作前 | R1 与 R2 都已记录；非核心命题有实际完成的复验样本（不是只填计划）；范围处置可核 |
+| G3 | 评审后 | 需求/架构/策略/正文版本一致；节点/依赖/Claim/范围合法；最终同哈希的独立 BLIND_REVIEW 评分 PASS 且覆盖完整；P0/P1 关闭须有 Closure Audit；生产周期须已接纳报告 |
+| G4 | 发布前 | HTML 对应当前 G3；节点/边/Claim/逐节点正文齐全；导出字节一致；H06/H07/H10 有真实浏览器证据，否则按策略拒绝或要求用户确认降级 |
 
-对于持续更新的软件、平台或产品，在个性化前先做一次**产品功能面盘点**：
+## 交接
 
-- 交叉检查官方 README、文档导航、CLI 帮助、版本说明和源码中的公开入口；
-- 把用户可直接操作并获得可观察结果的功能列为独立节点，例如交互入口、模型/配置、工具、skills、记忆、Bot/Gateway、Cron、集成、诊断与安全；示例用于提示粒度，不是固定分类；
-- 区分“产品功能入口”和“支撑它的通用能力”，两者建立关系但不互相替代；
-- 若一个正式功能会改变用户的日常工作流、权限边界或结果投递方式，就不能折叠在泛化模块中；
-- 标注核验日期。地图较旧或官方功能面发生变化时，先更新受影响节点再规划路线。
+对下游角色使用 `common.handoff` 结构：项目/周期/任务 ID、发送与接收 Skill、输入路径与 SHA-256、预期输出、适用门禁、失败责任。任何角色都不修改别人的授权文件。
 
-将最新研究结果纳入路径选择：当前稳定且影响毕业任务的变化进入 `core` 或 `support`；实验性能力默认进入 `branch` 并说明风险；已废弃/移除内容只在迁移或历史兼容场景保留；计划中或未证实内容不得写成学习者现在可以完成的能力。
+随交接附任务内的复用计划及有效批准引用。历史成果用 `REUSED`，本次实际执行用 `EXECUTED` 或 `REEXECUTED`。重新评审需要新的请求 ID、独立运行证据和接纳，重新验收需要实际浏览器及下载证据。
 
-只有时效门禁通过后，才向学习者展示领域模块、主要关系、当前地图边界以及最新知识点的纳入/排除摘要，然后进入个性化。
+## 参考
 
-## 2. 建立学习契约
+- `docs/specs/01-workflow-and-state-machine.md`、`docs/specs/02-quality-gates-and-scoring.md`、`docs/specs/06-security-and-platform-adapters.md`、`docs/specs/09-deep-sharded-review.md`、`docs/specs/10-learning-map-page-design.md`
+- `shared/contracts/workflow-transitions.json`、`shared/schemas/common.schema.json`
 
-渐进获得：
+## 资源路径
 
-- 目标情境和希望解决的真实问题；
-- 可观察的毕业任务；
-- 基础自述；
-- 时间、工具、语言、环境等约束；
-- 完成证据与不可接受的失败。
+本文提到的仓库级资源（`scripts/`、`shared/`、`docs/specs/`）都相对「图谱工具根」：
 
-用少量有分叉价值的题目探测起点。不会改变路线的问题不要问。基础自述和一次答对只能作为弱证据。
+- 开发本仓库时：`skills/anything-roadmap/`（仓库根的 `skills/` 是九个 Skill 的唯一源码位置）。
+- 用 `npx skills add` 安装后：`<项目>/.agents/skills/anything-roadmap/`。其余八个技能与它同级，因此 `../anything-roadmap/...` 也指向同一目录。
 
-对产品型学习目标，按正式功能入口建立能力盘点，至少区分：`可独立完成`、`需提示完成`、`仅听说`、`未接触`。用户自述“会模型配置、对话、Cron”足以避免重复安排入门讲授，但仍作为待复测的弱证据保留；把学习时间优先用于与目标相关且尚未掌握的入口。不要因为用户说“综合使用”就生成一套平均用力的通用课程。
+运行期产物（`requirements.json`、`03-architecture/...`、`05-review/...` 等）始终相对当前 Release Cycle 目录，与安装位置无关。
 
-按 [references/learning-contract-template.md](references/learning-contract-template.md) 生成 `learning-contract.md` 草案，展示：毕业任务、核心路径摘要、延后项、假设、约束和完成证据。等待用户确认一次；修改后再次确认。确认前不批量生成教学内容。
-
-## 3. 从任务反推能力
-
-```text
-毕业任务 → 成功条件 → 子任务 → 可验证能力 → 所需知识点 → 前置能力
-```
-
-阅读 [references/learning-path-schema.md](references/learning-path-schema.md) 创建 `learning-path.json`。
-
-- 能力与知识点允许多对多；
-- 记录知识点在能力中的作用：理解基础、操作方法、判断依据、约束条件或拓展背景；
-- `prerequisite_capability_ids` 组成无环图；
-- 诊断通过的能力仍保留，标记初始证据并安排低频复测，不从地图消失；
-- 每项能力标注教学策略和验证方式。
-
-## 4. 选择透明路径
-
-把能力分为：
-
-- `core`：直接贡献毕业任务；
-- `support`：缺失会阻断核心；
-- `branch`：特定错误、兴趣或情境下进入；
-- `deferred`：属于完整地图，但当前回报较低。
-
-时间不足时缩小目标或推迟分支，不降低核心能力的证据标准。为每个能力写 `selection_reason`；deferred 也必须写延后理由。
-
-若用户指出官方功能遗漏，把它视为地图或课程缺陷，而不是学习者改变目标：核验后修补公共地图、学习契约和受影响路径，展示增量变化即可，不要求重新确认整个方向。只有遗漏导致毕业任务、时间约束或成功标准发生实质变化时，才针对受影响部分再次确认。
-
-## 5. 生成课程内容
-
-核心路径和高概率补救支线提前生成，长尾内容按需扩展。只为入选能力搜索教学型材料，所有 URL 实际打开验证；不要重复 domain-map 的全领域结构调研。
-
-阅读 [references/course-unit-template.md](references/course-unit-template.md)。每个核心能力至少包含：能力陈述、前置诊断、心智模型、正例/反例、首次尝试、主动回忆、近迁移任务、答案或量规、错误分类、补救支线、来源。
-
-允许两种学习顺序：默认建议小型尝试后精准教学；用户可以先系统讲授再尝试。任何讲授、观看或跟做结果都不能直接标记为掌握。
-
-课程保存种子任务和变式约束。变式必须保持被测能力与判定条件不变，不能只换数字后声称完成远迁移。
-
-## 6. 产物
-
-复用 domain-map 所在的学习项目根目录；若单独调用，由上游先创建 `./<project-slug>-learning/`。本 skill 只写：
-
-```text
-<project-slug>-learning/
-└─ anything-roadmap/
-   ├─ learning-contract.md
-   ├─ learning-path.json
-   ├─ content/
-   ├─ self-study.md
-   ├─ roadmap.md
-   ├─ roadmap.html
-   └─ validation.md
-```
-
-不要再创建独立的 `<goal>-roadmap-<version>/` 同级目录。版本保存在 `learning-path.json` 内；`domain_map_ref.path` 使用 `../anything-domain-map/domain-map.json`。
-
-- `content/` 是模块化教学内容正本；
-- `self-study.md` 是按 [references/self-study-template.md](references/self-study-template.md) 生成、可脱离 tutor 的合订版；
-- `roadmap.md` 是按 [references/roadmap-template.md](references/roadmap-template.md) 生成的个人路线与取舍文字视图；
-- `roadmap.html` 只负责观看大纲、定位、关系和下钻，不负责教学、判分、进度或复习；
-- `validation.md` 使用 [references/validation-template.md](references/validation-template.md)。
-
-用公共地图和个人路径渲染单文件 HTML：
-
-```bash
-python scripts/render_roadmap.py <项目根目录>/anything-domain-map/domain-map.json <项目根目录>/anything-roadmap/learning-path.json <项目根目录>/anything-roadmap/roadmap.html
-```
-
-## 7. 验证
-
-```bash
-python scripts/validate_learning_path.py <项目根目录>/anything-roadmap/learning-path.json <项目根目录>/anything-domain-map/domain-map.json
-```
-
-修复所有 error；解释或修复 warning。再执行独立评价轮，用初学、部分掌握和高水平三种模拟学习者攻击题目歧义、泄题、条件不足、错误答案、量规失真和伪迁移，把结果写入 `validation.md`。
-
-最终确认：
-
-- 每项 core 能力可回溯到毕业任务和知识点；
-- 能力依赖无环且推荐顺序尊重依赖；
-- core/support/branch/deferred 均有理由；
-- 每项 core 有完整教学闭环和可执行评价；
-- 静态课程无需 tutor 才能理解；
-- HTML 同时显示完整地图和个人路线，零 CDN、离线可用；
-- 初始 learner state 只标记 `unassessed` 或真实诊断证据，不虚构掌握。
-- 产品型地图已对照官方功能面；具体入口没有被泛化模块吞没；用户已掌握入口被保留为基线并从主要教学路径跳过。
-- 领域稳定结构与最新状态均经过深度研究；路线记录 `as_of`，并正确处理当前稳定、实验性、废弃、移除和计划中内容。
-- 最新知识点候选逐项有证据和处置结果；所有会改变用户行为、心智模型、依赖、边界或毕业任务的已验证变化都已入图，门禁在学习契约之前通过。
-- 面向学习者的过程说明只呈现 research、domain-map、roadmap、tutor 四层职责，不泄露底层搜索或联网工具路由。
-- 所有本层文件均包含可读或机器可读的 anything-roadmap 标识和正确仓库地址。
-
-若 `anything-tutor` 可用，在同一项目根目录的 `anything-tutor/` 初始化私人状态；不要写入 `anything-roadmap/`。项目根目录因此默认按私人数据处理，公开导出时只选明确允许共享的子目录。
-
-交付时列出所有产物和引用的 domain-map 绝对路径。
+`docs/DEVELOPMENT-STATE.json` 是开发仓库里的建设记录，不随安装分发；安装副本里没有该文件，运行期状态只写各周期自己的 `workflow-state.json` 和 `manifest.json`。

@@ -1,0 +1,1002 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:review-report:1.0",
+  "title": "review-report",
+  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "review_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "request_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "review_type": {
+      "enum": [
+        "BLIND_REVIEW",
+        "CLOSURE_AUDIT",
+        "ARCHITECTURE_REVIEW"
+      ]
+    },
+    "review_profile": {
+      "enum": [
+        "LITE_SINGLE_REVIEW",
+        "STANDARD_DUAL_REVIEW",
+        "DEEP_SHARDED_DUAL_REVIEW"
+      ]
+    },
+    "reviewer_run_id": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "execution_mode": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/execution_mode"
+    },
+    "independence_level": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/independence"
+    },
+    "attestation_level": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/attestation"
+    },
+    "isolation_level": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/isolation"
+    },
+    "run_evidence_ref": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "input_hashes": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/review_hashes"
+    },
+    "scores": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "knowledge_accuracy": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "knowledge_completeness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "architecture_dependencies": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "depth_explanation": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "teaching_practice": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "learner_fit": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "feasibility": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "evidence_traceability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ai_maintainability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "total": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "knowledge_accuracy",
+            "knowledge_completeness",
+            "architecture_dependencies",
+            "depth_explanation",
+            "teaching_practice",
+            "learner_fit",
+            "feasibility",
+            "evidence_traceability",
+            "ai_maintainability",
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/finding"
+      },
+      "minItems": 0
+    },
+    "claim_coverage_audit": {
+      "type": "object",
+      "properties": {
+        "assigned_node_ids": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+        },
+        "checked_node_ids": {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+        },
+        "unregistered_core_claim_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coverage_complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "assigned_node_ids",
+        "checked_node_ids",
+        "unregistered_core_claim_count",
+        "coverage_complete"
+      ],
+      "additionalProperties": false
+    },
+    "source_spotchecks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "evidence_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "result": {
+            "enum": [
+              "SUPPORTED",
+              "UNSUPPORTED",
+              "NOT_EXECUTED"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "evidence_id",
+          "url",
+          "result",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "calibration": {
+      "type": "object",
+      "properties": {
+        "calibration_set_version": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "PASS_WITH_EVIDENCE",
+            "FAIL",
+            "NOT_CALIBRATED",
+            "NOT_REQUIRED_BY_PROFILE",
+            "INCONCLUSIVE"
+          ]
+        },
+        "evidence_ref": {
+          "anyOf": [
+            {
+              "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "calibration_set_version",
+        "status",
+        "evidence_ref"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "PASS_WITH_EVIDENCE"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "calibration_set_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence_ref": {
+                "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "adjudication": {
+      "type": "object",
+      "properties": {
+        "round_number": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer_score": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "score_delta": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "third_review_required": {
+          "type": "boolean"
+        },
+        "consensus_method": {
+          "anyOf": [
+            {
+              "enum": [
+                "SINGLE",
+                "MEAN",
+                "MEDIAN",
+                "HUMAN"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "consensus_score": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "round_number",
+        "peer_score",
+        "score_delta",
+        "third_review_required",
+        "consensus_method",
+        "consensus_score"
+      ],
+      "additionalProperties": false
+    },
+    "closure_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          },
+          "status": {
+            "enum": [
+              "CLOSED",
+              "NOT_CLOSED"
+            ]
+          },
+          "old_learning_map_sha256": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+          },
+          "new_learning_map_sha256": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+          },
+          "evidence_ref": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+          }
+        },
+        "required": [
+          "finding_id",
+          "status",
+          "old_learning_map_sha256",
+          "new_learning_map_sha256",
+          "evidence_ref"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "NEEDS_REVISION",
+        "BLOCKED",
+        "INCONCLUSIVE"
+      ]
+    },
+    "created_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "review_scope": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "SHARD",
+            "GLOBAL"
+          ]
+        },
+        "shard_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "shard_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+    },
+    "scope_scores": {
+      "type": "object",
+      "properties": {
+        "knowledge_accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "knowledge_completeness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "architecture_dependencies": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "depth_explanation": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "teaching_practice": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "learner_fit": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "feasibility": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "evidence_traceability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "ai_maintainability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope_score": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/rational"
+    },
+    "integration_checks": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "enum": [
+              "SCOPE_BOUNDARY",
+              "CROSS_SHARD_DEPENDENCY",
+              "EVIDENCE_TRACEABILITY",
+              "LEARNING_PATH_INTEGRITY",
+              "DUPLICATION_CHECK"
+            ]
+          },
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ]
+          },
+          "finding_ids": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_ref": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+          }
+        },
+        "required": [
+          "check_id",
+          "status",
+          "finding_ids",
+          "summary",
+          "evidence_ref"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "package_payload_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    }
+  },
+  "required": [
+    "schema_version",
+    "review_id",
+    "request_id",
+    "review_type",
+    "review_profile",
+    "reviewer_run_id",
+    "execution_mode",
+    "independence_level",
+    "attestation_level",
+    "isolation_level",
+    "run_evidence_ref",
+    "input_hashes",
+    "scores",
+    "findings",
+    "claim_coverage_audit",
+    "source_spotchecks",
+    "calibration",
+    "adjudication",
+    "closure_results",
+    "verdict",
+    "created_at"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "review_type": {
+            "const": "BLIND_REVIEW"
+          }
+        },
+        "required": [
+          "review_type"
+        ],
+        "not": {
+          "required": [
+            "review_scope"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "scores": {
+            "type": "object",
+            "properties": {
+              "knowledge_accuracy": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "knowledge_completeness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "architecture_dependencies": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "depth_explanation": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "teaching_practice": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "learner_fit": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "feasibility": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "evidence_traceability": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "ai_maintainability": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "total": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "knowledge_accuracy",
+              "knowledge_completeness",
+              "architecture_dependencies",
+              "depth_explanation",
+              "teaching_practice",
+              "learner_fit",
+              "feasibility",
+              "evidence_traceability",
+              "ai_maintainability",
+              "total"
+            ],
+            "additionalProperties": false
+          },
+          "adjudication": {
+            "properties": {
+              "round_number": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "closure_results": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "review_type": {
+            "enum": [
+              "CLOSURE_AUDIT"
+            ]
+          }
+        },
+        "required": [
+          "review_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "scores": {
+            "type": "null"
+          },
+          "adjudication": {
+            "properties": {
+              "round_number": {
+                "type": "null"
+              },
+              "consensus_score": {
+                "type": "null"
+              }
+            }
+          },
+          "closure_results": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "attestation_level": {
+            "enum": [
+              "HOST_LOGGED",
+              "ATTESTED_BY_HOST"
+            ]
+          }
+        },
+        "required": [
+          "attestation_level"
+        ]
+      },
+      "then": {
+        "properties": {
+          "run_evidence_ref": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/path"
+          },
+          "reviewer_run_id": {
+            "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_scope"
+        ]
+      },
+      "then": {
+        "properties": {
+          "review_profile": {
+            "const": "DEEP_SHARDED_DUAL_REVIEW"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_scope"
+        ],
+        "properties": {
+          "review_scope": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "SHARD"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "shard_id",
+          "scope_scores",
+          "package_payload_sha256"
+        ],
+        "properties": {
+          "review_type": {
+            "const": "BLIND_REVIEW"
+          },
+          "scores": {
+            "type": "null"
+          },
+          "scope_scores": {
+            "required": [
+              "knowledge_accuracy",
+              "depth_explanation",
+              "teaching_practice",
+              "evidence_traceability"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "knowledge_completeness"
+                  ]
+                },
+                {
+                  "required": [
+                    "architecture_dependencies"
+                  ]
+                },
+                {
+                  "required": [
+                    "learner_fit"
+                  ]
+                },
+                {
+                  "required": [
+                    "feasibility"
+                  ]
+                },
+                {
+                  "required": [
+                    "ai_maintainability"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_scope"
+        ],
+        "properties": {
+          "review_scope": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "GLOBAL"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scope_scores",
+          "package_payload_sha256",
+          "integration_checks",
+          "verdict"
+        ],
+        "properties": {
+          "review_type": {
+            "const": "BLIND_REVIEW"
+          },
+          "scores": {
+            "type": "null"
+          },
+          "scope_scores": {
+            "required": [
+              "knowledge_completeness",
+              "architecture_dependencies",
+              "learner_fit",
+              "feasibility",
+              "ai_maintainability"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "knowledge_accuracy"
+                  ]
+                },
+                {
+                  "required": [
+                    "depth_explanation"
+                  ]
+                },
+                {
+                  "required": [
+                    "teaching_practice"
+                  ]
+                },
+                {
+                  "required": [
+                    "evidence_traceability"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "not": {
+          "required": [
+            "shard_id"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_profile",
+          "review_type"
+        ],
+        "properties": {
+          "review_profile": {
+            "const": "DEEP_SHARDED_DUAL_REVIEW"
+          },
+          "review_type": {
+            "const": "ARCHITECTURE_REVIEW"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scores",
+          "verdict"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "review_scope"
+              ]
+            },
+            {
+              "required": [
+                "shard_id"
+              ]
+            },
+            {
+              "required": [
+                "scope_scores"
+              ]
+            },
+            {
+              "required": [
+                "scope_score"
+              ]
+            },
+            {
+              "required": [
+                "integration_checks"
+              ]
+            },
+            {
+              "required": [
+                "package_payload_sha256"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_profile"
+        ],
+        "properties": {
+          "review_profile": {
+            "enum": [
+              "LITE_SINGLE_REVIEW",
+              "STANDARD_DUAL_REVIEW"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "review_scope"
+              ]
+            },
+            {
+              "required": [
+                "shard_id"
+              ]
+            },
+            {
+              "required": [
+                "scope_scores"
+              ]
+            },
+            {
+              "required": [
+                "scope_score"
+              ]
+            },
+            {
+              "required": [
+                "integration_checks"
+              ]
+            },
+            {
+              "required": [
+                "package_payload_sha256"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "review_profile",
+          "review_type"
+        ],
+        "properties": {
+          "review_profile": {
+            "const": "DEEP_SHARDED_DUAL_REVIEW"
+          },
+          "review_type": {
+            "const": "BLIND_REVIEW"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "review_scope"
+        ]
+      }
+    }
+  ],
+  "x-semantic-checks": [
+    "C15_REVIEW_SCORE",
+    "C16_REVIEW_COVERAGE",
+    "C17_REVIEW_INDEPENDENCE",
+    "C07_HASH_BINDINGS",
+    "C09_FIXTURE_BOUNDARY"
+  ]
+}

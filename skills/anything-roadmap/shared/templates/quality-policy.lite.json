@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "policy_version": "1.0.0",
+  "scope_tier": "Lite",
+  "review_profile": "LITE_SINGLE_REVIEW",
+  "assurance_tier": "STANDARD_ASSURANCE",
+  "risk_class": "LOW",
+  "release_threshold": 90,
+  "score_weights": {
+    "knowledge_accuracy": 18,
+    "knowledge_completeness": 18,
+    "architecture_dependencies": 14,
+    "depth_explanation": 12,
+    "teaching_practice": 12,
+    "learner_fit": 10,
+    "feasibility": 6,
+    "evidence_traceability": 6,
+    "ai_maintainability": 4
+  },
+  "score_bands": [
+    {
+      "label": "严重不足",
+      "min_fraction": 0,
+      "max_fraction": 0.5
+    },
+    {
+      "label": "明显不足",
+      "min_fraction": 0.5,
+      "max_fraction": 0.7
+    },
+    {
+      "label": "基本要求",
+      "min_fraction": 0.7,
+      "max_fraction": 0.85
+    },
+    {
+      "label": "良好",
+      "min_fraction": 0.85,
+      "max_fraction": 0.95
+    },
+    {
+      "label": "优秀",
+      "min_fraction": 0.95,
+      "max_fraction": 1
+    }
+  ],
+  "review_attempt_limit": 8,
+  "research_iteration_limit": 3,
+  "architecture_feedback_iteration_limit": 3,
+  "score_delta_third_review_threshold": 5,
+  "score_spread_escalation_threshold": 10,
+  "core_claim_verification_rate": 1.0,
+  "non_core_claim_sampling_rate": 0.2,
+  "non_core_claim_sampling_minimum": 3,
+  "calibration_required_by_tier": {
+    "Lite": false,
+    "Standard": true,
+    "Deep": true
+  },
+  "calibration_min_defect_samples": {
+    "Lite": 2,
+    "Standard": 30,
+    "Deep": 30
+  },
+  "calibration_min_clean_samples": {
+    "Lite": 2,
+    "Standard": 30,
+    "Deep": 30
+  },
+  "deep_shard_risk_factor_min": 0.5,
+  "deep_shard_risk_factor_max": 2,
+  "html_text_coverage_threshold": 0.98,
+  "browser_test_requirement": "DEGRADATION_REQUIRES_CONFIRMATION",
+  "allowed_degradations": [],
+  "deviation_record": []
+}

@@ -1,7 +1,10 @@
 node_modules/
 .idea/
+.openidea/
 .DS_Store
 Thumbs.db
 *.log
 __pycache__/
 *.pyc
+dist/
+/temp/
