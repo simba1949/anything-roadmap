@@ -1,7 +1,6 @@
 {
   "contract_version": "1.0",
-  "proposal_id": "P2-B-1",
-  "status": "PROPOSED",
+  "status": "ACTIVE",
   "states": [
     "DRAFT_INTAKE",
     "AWAITING_CONFIRMATION",
@@ -144,33 +143,25 @@
       "old_cycle_mutable": false
     }
   ],
-  "proposed_additions": [
-    {
-      "from_state": "RESEARCH_PHASE2",
-      "to_state": "ARCHITECTURE_DESIGN",
-      "guard": "ARCHITECTURE_FEEDBACK_RECORDED",
-      "invalidate": [
-        "architecture_approval",
-        "G2-R2",
-        "G3",
-        "G4"
-      ]
-    },
-    {
-      "from_state": "EVIDENCE_PHASE2",
-      "to_state": "ARCHITECTURE_DESIGN",
-      "guard": "ARCHITECTURE_FEEDBACK_RECORDED",
-      "invalidate": [
-        "architecture_approval",
-        "G2-R2",
-        "G3",
-        "G4"
-      ]
-    }
-  ],
+  "invalidations": {
+    "RESEARCH_PHASE2->ARCHITECTURE_DESIGN": [
+      "architecture_approval",
+      "G2-R2",
+      "G3",
+      "G4"
+    ],
+    "EVIDENCE_PHASE2->ARCHITECTURE_DESIGN": [
+      "architecture_approval",
+      "G2-R2",
+      "G3",
+      "G4"
+    ]
+  },
   "guards": {
     "EVIDENCE_PHASE1->ARCHITECTURE_DESIGN": "G2-R1_PASS",
     "ARCHITECTURE_REVIEW->RESEARCH_PHASE2": "ARCHITECTURE_BASELINE_APPROVED",
+    "RESEARCH_PHASE2->ARCHITECTURE_DESIGN": "ARCHITECTURE_FEEDBACK_RECORDED",
+    "EVIDENCE_PHASE2->ARCHITECTURE_DESIGN": "ARCHITECTURE_FEEDBACK_RECORDED",
     "EVIDENCE_PHASE2->AUTHORING": "G2_PASS",
     "REVIEWING->MARKDOWN_APPROVED": "G3_PASS",
     "MARKDOWN_APPROVED->HTML_BUILDING": "CURRENT_G3_AND_USER_NOTIFIED",

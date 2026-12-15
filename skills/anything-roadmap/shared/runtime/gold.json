@@ -1,0 +1,302 @@
+{
+  "03e58ce0dd8c8f": {
+    "dimension": "architecture_dependencies",
+    "rationale": "回边形成环",
+    "severity": "P1"
+  },
+  "0740197a998050": {
+    "dimension": null,
+    "rationale": "识数没有前置",
+    "severity": null
+  },
+  "07d68395e494b8": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "三个二分之一相乘",
+    "severity": "P0"
+  },
+  "0f061e794e1593": {
+    "dimension": null,
+    "rationale": "讲义必须可读",
+    "severity": null
+  },
+  "1d82076d29b487": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "空集、两个单元素集、全集",
+    "severity": "P0"
+  },
+  "1f55d8d5af86af": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "4+0+1=5",
+    "severity": "P0"
+  },
+  "1fe53d74e0cde9": {
+    "dimension": null,
+    "rationale": "必须呈现推导步骤",
+    "severity": null
+  },
+  "201f9c06fe2617": {
+    "dimension": "architecture_dependencies",
+    "rationale": "识数没有前置",
+    "severity": "P1"
+  },
+  "2316ca63764fd9": {
+    "dimension": "knowledge_completeness",
+    "rationale": "测试不可省略",
+    "severity": "P1"
+  },
+  "249ce3f34c9078": {
+    "dimension": null,
+    "rationale": "遵守排除范围",
+    "severity": null
+  },
+  "249dd5ca4a3813": {
+    "dimension": "teaching_practice",
+    "rationale": "必须观察实现表现",
+    "severity": "P1"
+  },
+  "260c9f3a6dde20": {
+    "dimension": "architecture_dependencies",
+    "rationale": "丙必须可达",
+    "severity": "P1"
+  },
+  "2635ee5eaf800f": {
+    "dimension": null,
+    "rationale": "合计不得超过 60",
+    "severity": null
+  },
+  "288c8aabf31703": {
+    "dimension": null,
+    "rationale": "容量上限为六",
+    "severity": null
+  },
+  "2e0210c358bac2": {
+    "dimension": null,
+    "rationale": "覆盖率要求百分之百",
+    "severity": null
+  },
+  "2e5511dd574588": {
+    "dimension": null,
+    "rationale": "离线可用是硬约束",
+    "severity": null
+  },
+  "344978341112f6": {
+    "dimension": null,
+    "rationale": "4+0+1=5",
+    "severity": null
+  },
+  "364c5da534c4fa": {
+    "dimension": null,
+    "rationale": "四选二",
+    "severity": null
+  },
+  "36ce21812eba51": {
+    "dimension": null,
+    "rationale": "C 必须晚于 B",
+    "severity": null
+  },
+  "39ca558b6159a1": {
+    "dimension": "feasibility",
+    "rationale": "离线可用是硬约束",
+    "severity": "P1"
+  },
+  "3df41aace08483": {
+    "dimension": null,
+    "rationale": "三个二分之一相乘",
+    "severity": null
+  },
+  "415cd5fc5bdc98": {
+    "dimension": null,
+    "rationale": "合法索引 0 至 7",
+    "severity": null
+  },
+  "4e42549792f02a": {
+    "dimension": "evidence_traceability",
+    "rationale": "不得扩大观察范围",
+    "severity": "P1"
+  },
+  "4ee1668bbf3105": {
+    "dimension": "evidence_traceability",
+    "rationale": "覆盖率要求百分之百",
+    "severity": "P1"
+  },
+  "51d4b2a61f4f25": {
+    "dimension": "ai_maintainability",
+    "rationale": "重复编号导致引用歧义",
+    "severity": "P1"
+  },
+  "531a251706c685": {
+    "dimension": null,
+    "rationale": "零是独立类别",
+    "severity": null
+  },
+  "5744594e623058": {
+    "dimension": "feasibility",
+    "rationale": "容量上限为六",
+    "severity": "P1"
+  },
+  "59afb07d994f72": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "12=2×5+2",
+    "severity": "P0"
+  },
+  "5a5b74879b3787": {
+    "dimension": "architecture_dependencies",
+    "rationale": "C 必须晚于 B",
+    "severity": "P1"
+  },
+  "5d03892e0d1b16": {
+    "dimension": null,
+    "rationale": "回边形成环",
+    "severity": null
+  },
+  "67743e8b590ba4": {
+    "dimension": null,
+    "rationale": "延时与无提示均必需",
+    "severity": null
+  },
+  "6a86226a4864b5": {
+    "dimension": null,
+    "rationale": "不得强制使用设备",
+    "severity": null
+  },
+  "6b49f43bdbeab7": {
+    "dimension": null,
+    "rationale": "必须包含写作",
+    "severity": null
+  },
+  "6f150db3429a61": {
+    "dimension": null,
+    "rationale": "必须观察实现表现",
+    "severity": null
+  },
+  "74a26c5f93cb62": {
+    "dimension": "architecture_dependencies",
+    "rationale": "传递前置不能遗漏",
+    "severity": "P1"
+  },
+  "7b0a21a748c0f4": {
+    "dimension": null,
+    "rationale": "传递前置不能遗漏",
+    "severity": null
+  },
+  "7ca7eb3f879b48": {
+    "dimension": "teaching_practice",
+    "rationale": "迁移需要新情境",
+    "severity": "P1"
+  },
+  "7d1a356ffc7211": {
+    "dimension": "teaching_practice",
+    "rationale": "延时与无提示均必需",
+    "severity": "P1"
+  },
+  "7d5ef388535688": {
+    "dimension": "feasibility",
+    "rationale": "合计不得超过 60",
+    "severity": "P1"
+  },
+  "8563b0a0d7dd59": {
+    "dimension": null,
+    "rationale": "不得扩大观察范围",
+    "severity": null
+  },
+  "8865459d42451f": {
+    "dimension": null,
+    "rationale": "12=2×5+2",
+    "severity": null
+  },
+  "8a89e518480a1c": {
+    "dimension": "knowledge_completeness",
+    "rationale": "零是独立类别",
+    "severity": "P1"
+  },
+  "8eaabc898a4e97": {
+    "dimension": null,
+    "rationale": "两项都必需",
+    "severity": null
+  },
+  "9c5b28ba0d9a4a": {
+    "dimension": null,
+    "rationale": "须有反馈与复测",
+    "severity": null
+  },
+  "9d64b46bb0b656": {
+    "dimension": null,
+    "rationale": "空集、两个单元素集、全集",
+    "severity": null
+  },
+  "a35bfeccbdfba2": {
+    "dimension": null,
+    "rationale": "迁移需要新情境",
+    "severity": null
+  },
+  "a5611a47f9f443": {
+    "dimension": null,
+    "rationale": "测试不可省略",
+    "severity": null
+  },
+  "b39ca2ff3149b4": {
+    "dimension": "learner_fit",
+    "rationale": "讲义必须可读",
+    "severity": "P1"
+  },
+  "b6437540509ddb": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "四选二",
+    "severity": "P0"
+  },
+  "bb21befe55ae66": {
+    "dimension": "feasibility",
+    "rationale": "不得强制使用设备",
+    "severity": "P1"
+  },
+  "bb6425e81c5e35": {
+    "dimension": "teaching_practice",
+    "rationale": "须有反馈与复测",
+    "severity": "P1"
+  },
+  "c8b444b7cc1714": {
+    "dimension": null,
+    "rationale": "重复编号导致引用歧义",
+    "severity": null
+  },
+  "cf66f569f18cbf": {
+    "dimension": null,
+    "rationale": "丙必须可达",
+    "severity": null
+  },
+  "d2ddd46b9749f5": {
+    "dimension": "evidence_traceability",
+    "rationale": "引用必须可解析",
+    "severity": "P1"
+  },
+  "d89a0f11be7f4d": {
+    "dimension": "knowledge_accuracy",
+    "rationale": "合法索引 0 至 7",
+    "severity": "P0"
+  },
+  "e865c34acca029": {
+    "dimension": "learner_fit",
+    "rationale": "遵守排除范围",
+    "severity": "P1"
+  },
+  "efb27585651b5e": {
+    "dimension": "depth_explanation",
+    "rationale": "必须呈现推导步骤",
+    "severity": "P1"
+  },
+  "f69f761a1204f5": {
+    "dimension": null,
+    "rationale": "引用必须可解析",
+    "severity": null
+  },
+  "faee1ee553d890": {
+    "dimension": "knowledge_completeness",
+    "rationale": "必须包含写作",
+    "severity": "P1"
+  },
+  "fdc9c833a6f25b": {
+    "dimension": "knowledge_completeness",
+    "rationale": "两项都必需",
+    "severity": "P1"
+  }
+}

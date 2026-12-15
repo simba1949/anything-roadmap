@@ -1,0 +1,363 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:render-verification:1.0",
+  "title": "render-verification",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
+  "type": "object",
+  "$defs": {
+    "markdown_counts": {
+      "type": "object",
+      "properties": {
+        "strong": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tables": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "links": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inline_code": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "strong",
+        "tables",
+        "links",
+        "inline_code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "checked_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "html": {
+      "type": "string",
+      "minLength": 1
+    },
+    "html_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "features": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "H01",
+          "H02",
+          "H03",
+          "H04",
+          "H05",
+          "H06",
+          "H07",
+          "H08",
+          "H09",
+          "H10",
+          "H11"
+        ]
+      },
+      "additionalProperties": {
+        "enum": [
+          "PASS",
+          "FAIL",
+          "NOT_EXECUTED",
+          "NOT_APPLICABLE"
+        ]
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "execution": {
+      "enum": [
+        "STATIC_CONTRACT",
+        "STATIC_AND_BROWSER"
+      ]
+    },
+    "browser_verified": {
+      "type": "boolean"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "text_coverage": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "body_blocks_checked": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "body_blocks_ignored": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "body_blocks_missing": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "markdown_render_counts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/markdown_counts"
+        },
+        "actual": {
+          "$ref": "#/$defs/markdown_counts"
+        },
+        "source_by_node": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/markdown_counts"
+          }
+        },
+        "actual_by_node": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/markdown_counts"
+          }
+        },
+        "mismatches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "node_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "enum": [
+                  "strong",
+                  "tables",
+                  "links",
+                  "inline_code"
+                ]
+              },
+              "source": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rendered": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "node_id",
+              "kind",
+              "source",
+              "rendered"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "source",
+        "actual",
+        "source_by_node",
+        "actual_by_node",
+        "mismatches"
+      ],
+      "additionalProperties": false
+    },
+    "path_order_errors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "browser_evidence_status": {
+      "enum": [
+        "NOT_PROVIDED",
+        "UNREADABLE",
+        "INVALID",
+        "STALE",
+        "APPLIED"
+      ]
+    },
+    "browser_evidence_file": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/binding"
+    },
+    "browser_evidence": {
+      "type": "object"
+    },
+    "node_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "claim_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "edge_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "path_count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "script_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stray_script_end_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unclosed_script_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "meta_navigation": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "csp_contract": {
+      "type": "object",
+      "properties": {
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "expected",
+        "observed",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "css_violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dynamic_svg_attributes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attribute": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "tag",
+          "attribute"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "url_violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attribute": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "tag",
+          "attribute",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "missing_edges": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "extra_edges": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "reuse_source": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    }
+  },
+  "required": [
+    "schema_version",
+    "checked_at",
+    "html",
+    "features",
+    "errors",
+    "execution",
+    "browser_verified",
+    "ok"
+  ],
+  "additionalProperties": false
+}

@@ -10,6 +10,7 @@ Exit codes: 0 created, 1 contract violated, 2 bad input, 3 missing dependency.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -23,12 +24,14 @@ from roadmap_runtime import (  # noqa: E402
     SchemaStore,
     Transitions,
     add_error,
+    add_warning,
     atomic_write_bytes,
     atomic_write_json,
-    bind_input,
+    dump_json_text,
     fail_fast,
     fail_malformed,
     finish,
+    is_id,
     new_result,
     normalize_text,
     now_iso,
@@ -38,7 +41,6 @@ from roadmap_runtime import (  # noqa: E402
     release_version_directory,
     requirements_payload_sha256,
     sha256_bytes,
-    sha256_file,
     transaction_id,
     validate_release_version,
 )
@@ -83,21 +85,60 @@ def main(argv: list[str] | None = None) -> int:
 
         requirements_value, requirements_file = read_json_strict(args.requirements)
         policy_path = args.policy or (TEMPLATE_DIR / "quality-policy.lite.json")
-        policy_bytes = policy_path.read_bytes()
-        policy_value, _ = read_json_strict(policy_path)
+        policy_value, policy_file = read_json_strict(policy_path)
+        policy_bytes = policy_file.data
+        # Report, validate and persist the same input snapshots.
+        result["input_hashes"]["requirements"] = sha256_bytes(requirements_file.data)
+        result["input_hashes"]["quality-policy"] = sha256_bytes(policy_bytes)
         for name, value in (("requirements", requirements_value), ("quality-policy", policy_value)):
-            bind_input(result, name, requirements_file.path if name == "requirements" else policy_path)
             for message in store.errors(name, value):
                 add_error(result, "SCHEMA: %s" % message, file=name)
-        check_requirements_gate(result, requirements_value, policy_bytes, policy_value)
+        policy_ver = policy_value.get("policy_version") if isinstance(policy_value, dict) else None
+        if isinstance(policy_value, dict) and (not isinstance(policy_ver, str) or not re.match(r"^2\.", policy_ver)):
+            add_error(result, "C03_NEW_CYCLE_REQUIRES_POLICY_V2", file="quality-policy")
+        else:
+            check_requirements_gate(result, requirements_value, policy_bytes, policy_value)
+            if args.policy is None and any(
+                e["condition"] == "C01_POLICY_HASH_DIFFERS" for e in result["errors"]
+            ):
+                add_warning(result, "Default Lite template differs from confirmed policy. "
+                            "Pass the original confirmed file with --policy.")
+        if not isinstance(args.slug, str) or not re.fullmatch(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", args.slug):
+            add_error(
+                result,
+                "INIT_SLUG_INVALID: --slug %r must match ^[a-z0-9]+(?:-[a-z0-9]+)*$" % (args.slug,),
+                file="project.json",
+                field="slug",
+            )
+        if not isinstance(args.title, str) or not args.title.strip():
+            add_error(
+                result,
+                "INIT_TITLE_EMPTY: --title must not be empty",
+                file="project.json",
+                field="title",
+            )
+        if args.parent_cycle is not None and not is_id(args.parent_cycle):
+            add_error(
+                result,
+                "INIT_PARENT_CYCLE_INVALID: --parent-cycle %r is not a valid id" % (args.parent_cycle,),
+                file="releases",
+                field="parent_cycle_id",
+            )
         if not result["ok"]:
             return finish(result, output=args.output, code="INIT_FAILED")
 
         project_file = project_root / "project.json"
         index_path = release_index_path(project_root)
+        if project_root.exists() and not project_root.is_dir():
+            add_error(result, "INIT_PROJECT_PATH_NOT_DIR: %s is not a directory" % project_root, file="project.json")
+            return finish(result, output=args.output, code="INIT_FAILED")
+        if project_file.exists() and not project_file.is_file():
+            add_error(result, "INIT_PROJECT_FILE_INVALID: %s is not a regular file" % project_file, file="project.json")
+            return finish(result, output=args.output, code="INIT_FAILED")
+        if index_path.exists() and not index_path.is_file():
+            add_error(result, "INIT_INDEX_FILE_INVALID: %s is not a regular file" % index_path, file="releases")
+            return finish(result, output=args.output, code="INIT_FAILED")
         created_at = now_iso()
-        project_root.mkdir(parents=True, exist_ok=True)
-        index_path.parent.mkdir(exist_ok=True)
         index = {"schema_version": "1.0", "project_id": args.slug, "active_cycle_id": None, "cycles": []}
         if project_file.is_file():
             existing, _ = read_json_strict(project_file)
@@ -146,16 +187,11 @@ def main(argv: list[str] | None = None) -> int:
                 field="release_version",
             )
             return finish(result, output=args.output, code="INIT_FAILED")
-        cycle_root.mkdir(parents=True)
-        (cycle_root / ".write-lock").write_bytes(b"")
-        for name in EMPTY_DIRECTORIES:
-            (cycle_root / name).mkdir()
+
         requirements_bytes = requirements_file.data
         payload_sha = requirements_payload_sha256(requirements_value)
         policy_sha = sha256_bytes(policy_bytes)
         transaction_id_value = transaction_id("init", cycle_id, payload_sha, policy_sha)
-        _write_cycle_document(cycle_root, "requirements", requirements_bytes)
-        _write_cycle_document(cycle_root, "policy", policy_bytes)
         empty_documents = {
             "evidence": {
                 "schema_version": "1.0",
@@ -171,9 +207,11 @@ def main(argv: list[str] | None = None) -> int:
             },
             "gaps": {"schema_version": "1.0", "release_cycle_id": cycle_id, "gaps": []},
         }
-        for name, document in empty_documents.items():
-            atomic_write_json(cycle_root / CYCLE_FILES[name], document)
-
+        serialized_docs = {
+            "requirements": requirements_bytes,
+            "policy": policy_bytes,
+            **{name: dump_json_text(doc).encode("utf-8") for name, doc in empty_documents.items()},
+        }
         artifacts = []
         for name, artifact_type, producer in (
             ("requirements", "REQUIREMENTS", "anything-roadmap-intake"),
@@ -182,12 +220,12 @@ def main(argv: list[str] | None = None) -> int:
             ("claims", "EVIDENCE", "anything-roadmap"),
             ("gaps", "OTHER", "anything-roadmap"),
         ):
-            path = cycle_root / CYCLE_FILES[name]
+            raw_doc = serialized_docs[name]
             artifacts.append(
                 {
                     "path": CYCLE_FILES[name],
-                    "sha256": sha256_file(path),
-                    "bytes": path.stat().st_size,
+                    "sha256": sha256_bytes(raw_doc),
+                    "bytes": len(raw_doc),
                     "producer_skill": producer,
                     "registered_at": created_at,
                     "artifact_type": artifact_type,
@@ -202,8 +240,8 @@ def main(argv: list[str] | None = None) -> int:
             "artifacts": artifacts,
             "updated_at": created_at,
         }
-        atomic_write_json(cycle_root / CYCLE_FILES["manifest"], manifest)
-        manifest_sha = sha256_file(cycle_root / CYCLE_FILES["manifest"])
+        manifest_bytes = dump_json_text(manifest).encode("utf-8")
+        manifest_sha = sha256_bytes(manifest_bytes)
 
         history = []
         for index_number, (source, target) in enumerate(TRANSITIONS_EVENTS, start=1):
@@ -236,9 +274,8 @@ def main(argv: list[str] | None = None) -> int:
             "transaction_id": transaction_id_value,
             "updated_at": created_at,
         }
-        atomic_write_json(cycle_root / CYCLE_FILES["workflow"], workflow)
-
         project = {
+            "schema_version": "1.0",
             "project_id": args.slug,
             "slug": args.slug,
             "title": args.title,
@@ -247,8 +284,6 @@ def main(argv: list[str] | None = None) -> int:
             "release_version": version,
             "created_at": created_at,
         }
-        if not project_file.is_file():
-            atomic_write_json(project_file, project)
         index.setdefault("schema_version", "1.0")
         index.setdefault("project_id", args.slug)
         index["cycles"].append(
@@ -262,6 +297,32 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         index["active_cycle_id"] = cycle_id
+
+        for msg in store.definition_errors("common", "project", project):
+            add_error(result, "SCHEMA: %s" % msg, file="project.json")
+        for msg in store.definition_errors("common", "cycle_index", index):
+            add_error(result, "SCHEMA: %s" % msg, file="releases/index.json")
+        for msg in store.errors("manifest", manifest):
+            add_error(result, "SCHEMA: %s" % msg, file=CYCLE_FILES["manifest"])
+        for msg in store.errors("workflow-state", workflow):
+            add_error(result, "SCHEMA: %s" % msg, file=CYCLE_FILES["workflow"])
+        if not result["ok"]:
+            return finish(result, output=args.output, code="INIT_FAILED")
+
+        project_root.mkdir(parents=True, exist_ok=True)
+        index_path.parent.mkdir(exist_ok=True)
+        cycle_root.mkdir(parents=True)
+        (cycle_root / ".write-lock").write_bytes(b"")
+        for name in EMPTY_DIRECTORIES:
+            (cycle_root / name).mkdir()
+        _write_cycle_document(cycle_root, "requirements", requirements_bytes)
+        _write_cycle_document(cycle_root, "policy", policy_bytes)
+        for name, document in empty_documents.items():
+            atomic_write_json(cycle_root / CYCLE_FILES[name], document)
+        atomic_write_json(cycle_root / CYCLE_FILES["manifest"], manifest)
+        atomic_write_json(cycle_root / CYCLE_FILES["workflow"], workflow)
+        if not project_file.is_file():
+            atomic_write_json(project_file, project)
         atomic_write_json(index_path, index)
 
         result["data"].update(
@@ -331,6 +392,9 @@ def check_requirements_gate(
     if not normalize_text(language if isinstance(language, str) else ""):
         add_error(result, "G1_LANGUAGE_EMPTY", file="requirements", field="language")
     if isinstance(policy, dict):
+        if requirements.get("scope_tier") != policy.get("scope_tier"):
+            add_error(result, "C03_SCOPE_TIER_DIFFERS_FROM_REQUIREMENTS",
+                      file="quality-policy", field="scope_tier")
         for condition, field in calibration_deviation_errors(requirements, policy):
             add_error(result, condition, file="quality-policy", field=field)
 

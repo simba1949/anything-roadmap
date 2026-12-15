@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:export-verification:1.0",
+  "title": "export-verification",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "checked_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "html": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "encoding": {
+      "const": "base64"
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "html_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "source_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "exported_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "source_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "exported_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "declared_bytes": {
+      "type": [
+        "integer",
+        "string",
+        "null"
+      ]
+    },
+    "declared_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_bom": {
+      "type": "boolean"
+    },
+    "exported_bom": {
+      "type": "boolean"
+    },
+    "encoding_check": {
+      "const": "EXACT_BYTES"
+    },
+    "newline": {
+      "enum": [
+        "\n",
+        "\r\n",
+        "\r"
+      ]
+    },
+    "trailing_newline": {
+      "type": "boolean"
+    },
+    "derived_exports": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "reuse_source": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    }
+  },
+  "required": [
+    "schema_version",
+    "checked_at",
+    "html",
+    "source",
+    "encoding",
+    "errors",
+    "ok"
+  ],
+  "additionalProperties": false
+}

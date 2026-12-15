@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from roadmap_checks import (
     CYCLE_FILES, Cycle, check_manifest, check_review, check_workflow, cycle_release_entry, document,
@@ -189,7 +190,7 @@ def inspect(cycle: Cycle | None) -> dict:
     store, transitions = SchemaStore(), Transitions()
     hashes = fingerprints(cycle)
     proofs = {}
-    review_files = {}
+    review_files: dict[str, str] = {}
     for gate in reversed(STAGES):
         approval = (
             document(cycle, "requirements").get("confirmation") or {}
@@ -197,7 +198,7 @@ def inspect(cycle: Cycle | None) -> dict:
         )
         if not isinstance(approval, dict):
             approval = {}
-        review = {}
+        review: dict[str, Any] = {}
         problems = _probe(cycle, gate, store, transitions, review) if approval else []
         try:
             if gate != "G1" and not problems:
@@ -227,7 +228,7 @@ def inspect(cycle: Cycle | None) -> dict:
                 CYCLE_FILES["validation"] if gate == "G4" else None
             ),
             "scope": {key: document(cycle, "requirements").get(key) for key in ("target_version", "as_of_date", "scope_tier")},
-            "policy": {key: document(cycle, "policy").get(key) for key in ("policy_version", "review_profile", "assurance_tier")},
+            "policy": {key: document(cycle, "policy").get(key) for key in ("policy_version", "review_profile", "assurance_tier", "calibration_policy")},
         }
     return proofs
 
@@ -278,7 +279,7 @@ def plan(cycle: Cycle | None, baseline: Cycle | None, *, strategy: str | None = 
     explicit_strategy = strategy is not None or bool(rerun)
     policy_cycle = cycle or baseline
     settings = document(policy_cycle, "policy").get("stage_reuse", {}) if policy_cycle else {}
-    if settings and _probe(policy_cycle, "G1", SchemaStore(), Transitions()):
+    if policy_cycle is not None and settings and _probe(policy_cycle, "G1", SchemaStore(), Transitions()):
         settings = {}
     strategy = strategy or ("FORCE_RERUN" if rerun else settings.get("strategy", "AUTO_REUSE"))
     requested = rerun or (settings.get("rerun", []) if strategy == "FORCE_RERUN" else [])
@@ -306,8 +307,8 @@ def plan(cycle: Cycle | None, baseline: Cycle | None, *, strategy: str | None = 
         requirements_payload_sha256(document(baseline, "requirements")) if baseline else None
     )
     new_requirements = "requirements" in changed and (
-        baseline is cycle and not previous or
-        requirements_payload_sha256(document(cycle, "requirements")) != initial_requirements
+        (baseline is cycle and not previous) or
+        (cycle is not None and requirements_payload_sha256(document(cycle, "requirements")) != initial_requirements)
     )
     if source_input:
         known_evidence = {entry.get("evidence_id"): entry for entry in records(source_input, "evidence", "evidence")}
@@ -334,7 +335,7 @@ def plan(cycle: Cycle | None, baseline: Cycle | None, *, strategy: str | None = 
     # A valid checkpoint already earned in the target takes precedence.
     live = inspect(cycle) if cycle and baseline and cycle.path != baseline.path else proofs
     completed = _recorded_execution(cycle, previous, executed or [])
-    if {"research", "verify-evidence"}.intersection(completed) and live.get("G2", {}).get("passed"):
+    if cycle is not None and {"research", "verify-evidence"}.intersection(completed) and live.get("G2", {}).get("passed"):
         resolved = {entry.get("evidence_id") for entry in records(cycle, "evidence", "evidence")
                     if entry.get("verification_status") == "VERIFIED"}
         if "verify-evidence" in completed:
@@ -342,16 +343,16 @@ def plan(cycle: Cycle | None, baseline: Cycle | None, *, strategy: str | None = 
             if not invalid:
                 affected = []
                 core_affected = False
-    invalidated = set(invalidated or [])
+    invalidated_set = set(invalidated or [])
     if "validate-html" in completed and live.get("G4", {}).get("passed"):
-        invalidated.discard("G4")
+        invalidated_set.discard("G4")
     explicit_invalid = set().union(*(
-        {gate for gate in STAGES if gate >= invalid_gate} for invalid_gate in invalidated
+        {gate for gate in STAGES if gate >= invalid_gate} for invalid_gate in invalidated_set
     ))
     needed = _work_needed(existing_inputs,
                           {gate for gate, proof in proofs.items() if proof["passed"]} - explicit_invalid,
                           changed, bool(invalid), new_requirements)
-    if "G4" in invalidated:
+    if "G4" in invalidated_set:
         needed.add("build-html")
     if core_affected:
         needed.update(("research", "verify-evidence"))
@@ -449,7 +450,7 @@ def plan(cycle: Cycle | None, baseline: Cycle | None, *, strategy: str | None = 
         "invalid_evidence_ids": sorted(invalid), "affected_claim_ids": sorted(affected),
         "affected_node_ids": sorted({claim["node_id"] for claim in records(source_input, "claims", "claims")
                                      if claim.get("claim_id") in affected and claim.get("node_id")}) if source_input else [],
-        "invalidated_stages": sorted(invalidated),
+        "invalidated_stages": sorted(invalidated_set),
         "stages": stage_results, "steps": steps,
         "requires_current_cycle_gates": genuinely_new_cycle,
         "next_unit": next((item["unit"] for item in steps if item["execution"] == "PENDING" and
@@ -650,7 +651,7 @@ def _carry_web_reports(cycle: Cycle, parent: Cycle, source_paths: dict, files: d
         files[new_path] = evidence
         binding["path"] = new_path
     for name, report in (("render", render), ("export", export)):
-        report.update(html=deliverable_html_path(cycle).as_posix(),
+        report.update(html=sidecar_html_path(cycle, deliverable_html_path(cycle)),
                       reuse_source=document(parent, "workflow")["release_cycle_id"])
         files[source_paths[name].relative_to(parent.path).as_posix()] = dump_json_text(report).encode()
 
@@ -676,7 +677,7 @@ def inherited_g3(cycle: Cycle, store: SchemaStore) -> dict | None:
         raise InputError("STAGE_REUSE_APPROVAL_INPUTS_CHANGED")
     if approval_event(parent, "G3").get("event_id") != value["approval_events"].get("G3"):
         raise InputError("STAGE_REUSE_APPROVAL_EVENT_CHANGED")
-    review = {}
+    review: dict[str, Any] = {}
     problems = _probe(parent, "G3", store, Transitions(), review)
     if problems:
         raise InputError("STAGE_REUSE_PARENT_G3_FAILED: " + ", ".join(problems))

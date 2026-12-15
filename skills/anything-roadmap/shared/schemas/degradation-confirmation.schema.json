@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:degradation-confirmation:1.0",
+  "title": "degradation-confirmation",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "decision": {
+      "enum": [
+        "ACCEPTED",
+        "REJECTED"
+      ]
+    },
+    "confirmed_by": {
+      "enum": [
+        "USER",
+        "FIXTURE"
+      ]
+    },
+    "html_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "H01",
+          "H02",
+          "H03",
+          "H04",
+          "H05",
+          "H06",
+          "H07",
+          "H08",
+          "H09",
+          "H10",
+          "H11"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "confirmed_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "actor": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notes": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence_ref": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "decision",
+    "confirmed_by",
+    "html_sha256",
+    "features"
+  ],
+  "additionalProperties": false
+}

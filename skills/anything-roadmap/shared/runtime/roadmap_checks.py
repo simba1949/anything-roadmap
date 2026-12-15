@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -19,7 +18,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, TypeGuard, cast
 
 from roadmap_document import MapDocument, build_projection, parse_learning_map, structure_order_errors
 from roadmap_runtime import (
@@ -27,6 +26,7 @@ from roadmap_runtime import (
     APPROVED_DIMENSION_BLOCK,
     BINDING_JOURNAL_FILE,
     BLOCK_DIMENSIONS,
+    BROWSER_FEATURES,
     CURRENT_BINDING_FILE,
     DEEP_PROFILE,
     DIMENSION_WEIGHTS,
@@ -54,14 +54,15 @@ from roadmap_runtime import (
     display_value,
     ensure_no_redirect,
     fraction,
+    is_id,
     is_safe_relpath,
     is_sha256,
     load_deep_commit_chain,
     load_json_exact,
-    load_release_index,
     loads_exact,
     mean,
     median,
+    new_result,
     normalize_text,
     passes_release_threshold,
     ratio_fraction,
@@ -102,7 +103,7 @@ SCHEMA_FOR = {
     "manifest": "manifest",
     "workflow": "workflow-state",
     "policy": "quality-policy",
-    "sidecar": "learning-map",
+    "sidecar": "learning-map-metadata",
 }
 
 # The page handed to the learner is the formal deliverable of the release
@@ -115,11 +116,52 @@ CASE_NAME_SEPARATORS = ("（", "(", "：", ":", " - ", "—", "｜", "|")
 
 REVIEW_FORBIDDEN = re.compile(r"author-process|previous-score|peer-report|review-report|acceptance\.json", re.I)
 # The skill directory carries the runtime assets; the operator workspace is resolved
-# from the current working directory so references such as docs/audits/... keep working.
+# from the current working directory.
 SKILL_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = SKILL_ROOT  # legacy alias
 MODE_CHECKED = ("claims", "evidence", "requirements")
 BLOCKING_SEVERITIES = {"P0", "P1"}
+CHARTER_FIELDS = ("systematic_learning", "pareto_80_20", "whole_before_part", "truth_seeking")
+
+
+def _is_policy_v2(policy: Mapping[str, Any] | None) -> bool:
+    return isinstance(policy, Mapping) and str(policy.get("policy_version") or "").startswith("2.")
+
+
+def _charter_audit_problems(report: Mapping[str, Any], policy: Mapping[str, Any] | None) -> list[str]:
+    if not _is_policy_v2(policy):
+        return []
+    if report.get("review_type") != "BLIND_REVIEW" or report.get("verdict") != "PASS":
+        return []
+    audit = report.get("charter_audit")
+    if not isinstance(audit, Mapping):
+        return ["G3_CHARTER_AUDIT_MISSING: Policy 2.x BLIND_REVIEW PASS requires charter_audit"]
+    issues: list[str] = []
+    for key in CHARTER_FIELDS:
+        val = audit.get(key)
+        if val != "PASS":
+            issues.append("G3_CHARTER_AUDIT_FAILED: charter_audit.%s=%r" % (key, val))
+    return issues
+
+
+def _is_active_deep_blind(
+    item: Mapping[str, Any],
+    freeze_sha: str | None,
+    plan_sha: str | None,
+) -> bool:
+    req = item.get("request")
+    rep = item.get("report")
+    req_type = req.get("review_type") if isinstance(req, Mapping) else None
+    rep_type = rep.get("review_type") if isinstance(rep, Mapping) else None
+    if req_type != "BLIND_REVIEW" and rep_type != "BLIND_REVIEW":
+        return False
+    if not freeze_sha or not plan_sha:
+        return False
+    hashes = (req.get("input_hashes") if isinstance(req, Mapping) else None) or {}
+    return (
+        hashes.get("final_text_freeze_sha256") == freeze_sha
+        and hashes.get("shard_plan_sha256") == plan_sha
+    )
 GUARD_TO_GATE = {
     "G1_PASS": "G1",
     "G1_CONFIRMED_FOR_NEW_REQUEST": "G1",
@@ -135,9 +177,6 @@ GUARD_TO_GATE = {
 
 RESUME_STATES = ("PAUSED", "BLOCKED")
 INVALID_RESUME_TARGETS = {None, "PAUSED", "BLOCKED", "COMPLETED", "COMPLETED_WITH_DEGRADATION", "CANCELLED"}
-FEATURES = ("H01", "H02", "H03", "H04", "H05", "H06", "H07", "H08", "H09", "H10", "H11")
-BROWSER_FEATURES = ("H06", "H07", "H10")
-REQUIRED_VIEWPORTS = ("1440x900", "1024x768", "390x844")
 DEGRADATION_CATEGORY = {"BROWSER_NOT_EXECUTED": set(BROWSER_FEATURES), "DEPENDENCY_GRAPH_TEXT_ONLY": {"H09"}}
 DEGRADATION_FILE = "degradation-confirmation.json"
 STANDARD_ADJUDICATION_FILE = "05-review/standard-adjudication.json"
@@ -196,7 +235,7 @@ def _structure_error(result: dict, label: str, field: str, expected: str) -> Non
     )
 
 
-def _is_number(value) -> bool:
+def _is_number(value: Any) -> TypeGuard[int | float]:
     """True for JSON numbers, never for booleans."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -239,6 +278,9 @@ def calibration_deviation_errors(requirements: dict, policy: dict) -> list[tuple
     requirements payload is accepted as well.  Without both, G1 and the
     policy check must refuse the input instead of silently lowering the bar.
     """
+    if _is_policy_v2(policy):
+        from calibration import policy_errors
+        return policy_errors(policy)
     if not isinstance(policy, dict) or policy.get("scope_tier") != "Standard":
         return []
     requirements = requirements if isinstance(requirements, dict) else {}
@@ -409,8 +451,11 @@ def check_policy(result: dict, cycle: Cycle) -> None:
             add_error(result, "C03_SCORE_BAND_INVALID: band fractions must be numbers", file=label, field="score_bands")
         if bands[0].get("min_fraction") != 0 or bands[-1].get("max_fraction") != 1:
             add_error(result, "C03_SCORE_BANDS_NOT_COVERING_UNIT_INTERVAL", file=label, field="score_bands")
-        if numeric_bands and any(item.get("min_fraction") >= item.get("max_fraction") for item in bands):
-            add_error(result, "C03_SCORE_BAND_INVERTED", file=label, field="score_bands")
+        for item in bands:
+            low, high = item.get("min_fraction"), item.get("max_fraction")
+            if _is_number(low) and _is_number(high) and low >= high:
+                add_error(result, "C03_SCORE_BAND_INVERTED", file=label, field="score_bands")
+                break
         if any(left.get("max_fraction") != right.get("min_fraction") for left, right in zip(bands, bands[1:])):
             add_error(result, "C03_SCORE_BANDS_NOT_CONTIGUOUS", file=label, field="score_bands")
     tier = policy.get("scope_tier")
@@ -420,8 +465,8 @@ def check_policy(result: dict, cycle: Cycle) -> None:
         add_error(result, "C03_REVIEW_PROFILE_NOT_ALLOWED_FOR_TIER", file=label, field="review_profile")
     if requirements.get("scope_tier") and requirements.get("scope_tier") != tier:
         add_error(result, "C03_SCOPE_TIER_DIFFERS_FROM_REQUIREMENTS", file=label, field="scope_tier")
-    for condition, field in calibration_deviation_errors(requirements, policy):
-        add_error(result, condition, file=label, field=field)
+    for condition, field_name in calibration_deviation_errors(requirements, policy):
+        add_error(result, condition, file=label, field=field_name)
 
 
 # --------------------------------------------------------------------------
@@ -437,9 +482,9 @@ def check_scope(result: dict, cycle: Cycle) -> None:
     dispositions = [item for item in _as_list(scope_doc.get("dispositions")) if isinstance(item, dict)]
     label = cycle.label("scope")
     scope_items = [item for item in _as_list(requirements.get("included_scope")) if isinstance(item, dict)]
-    scope_ids = {item.get("scope_id") for item in scope_items}
-    required = {item.get("scope_id") for item in scope_items if item.get("required")}
-    disposition_ids = [item.get("scope_id") for item in dispositions]
+    scope_ids = {_ident(item.get("scope_id")) for item in scope_items}
+    required = {_ident(item.get("scope_id")) for item in scope_items if item.get("required")}
+    disposition_ids = [_ident(item.get("scope_id")) for item in dispositions]
     if len(disposition_ids) != len(set(disposition_ids)):
         add_error(result, "C02_DUPLICATE_DISPOSITION", file=label, field="dispositions")
     missing = sorted(required - set(disposition_ids))
@@ -474,8 +519,8 @@ def check_scope(result: dict, cycle: Cycle) -> None:
             if not node_refs:
                 add_error(result, "C10_VERIFIED_COVERAGE_WITHOUT_NODES", file=label, field="node_ids")
             for node_id in node_refs:
-                node = next((entry for entry in nodes if entry.get("id") == node_id), None)
-                if node is not None and _ident(item.get("scope_id")) not in _idset(node.get("scope_ids")):
+                node = next((entry for entry in nodes if entry.get("id") == node_id), {})
+                if node and _ident(item.get("scope_id")) not in _idset(node.get("scope_ids")):
                     add_error(result, "C10_SCOPE_NODE_MAPPING_DIFFERS", file=label, field="node_ids", node_id=node_id)
 
 
@@ -522,6 +567,21 @@ def check_architecture(result: dict, cycle: Cycle) -> None:
             add_error(result, "C04_NODE_REFERENCE_DANGLING: %s" % ", ".join(dangling), file=label, field="references", node_id=node_id)
         if _ident(node_id) in references:
             add_error(result, "C04_NODE_SELF_REFERENCE", file=label, field="references", node_id=node_id)
+        remediation_refs = [
+            _ident(item)
+            for task in _as_list(node.get("practice_tasks"))
+            if isinstance(task, dict)
+            for item in _as_list(task.get("remediation_node_ids"))
+        ]
+        dangling_remediation = sorted(set(remediation_refs) - known)
+        if dangling_remediation:
+            add_error(
+                result,
+                "C04_REMEDIATION_NODE_DANGLING: %s" % ", ".join(dangling_remediation),
+                file=label,
+                field="practice_tasks.remediation_node_ids",
+                node_id=node_id,
+            )
         parent_id = node.get("parent_id")
         if parent_id is not None:
             parent = node_map.get(_ident(parent_id))
@@ -530,12 +590,13 @@ def check_architecture(result: dict, cycle: Cycle) -> None:
             else:
                 if _ident(node_id) not in _idset(parent.get("child_ids")):
                     add_error(result, "C04_PARENT_CHILD_MISMATCH", file=label, field="child_ids", node_id=node_id)
-                if parent.get("type") not in allowed_parents.get(node.get("type"), set()):
+                if parent.get("type") not in allowed_parents.get(_ident(node.get("type")), set()):
                     add_error(result, "C04_NODE_TYPE_HIERARCHY", file=label, field="type", node_id=node_id)
         for child_id in _as_list(node.get("child_ids")):
             child = node_map.get(_ident(child_id))
             if child is not None and child.get("parent_id") != node_id:
                 add_error(result, "C04_CHILD_PARENT_MISMATCH", file=label, field="parent_id", node_id=child_id)
+    has_cycle = False
     for graph_name, graph in (
         (
             "prerequisite",
@@ -551,7 +612,68 @@ def check_architecture(result: dict, cycle: Cycle) -> None:
     ):
         cycle_nodes = _find_cycle(graph)
         if cycle_nodes:
+            has_cycle = True
             add_error(result, "C04_%s_CYCLE: %s" % (graph_name.upper(), " -> ".join(cycle_nodes)), file=label, field=graph_name)
+    if not has_cycle and nodes:
+        for condition, field_name, bad_node_id in check_learning_sequence(nodes):
+            add_error(result, condition, file=label, field=field_name, node_id=bad_node_id)
+
+
+def check_learning_sequence(nodes: list[dict]) -> list[tuple[str, str, str | None]]:
+    """Enforce progressive outline order and strictly monotonic module progression.
+
+    Every prerequisite must appear earlier in the DFS outline order than the node
+    that depends on it, and cross-module dependencies may never point to a later
+    module.  This guarantees that the outline itself forms one single progressive
+    learning path without module inversion or cross-module interleaving.
+    """
+    outline = _dfs_order(nodes)
+    node_map = {_ident(node.get("id")): node for node in nodes if node.get("id") is not None}
+    if len(outline) != len(node_map):
+        return []
+    pos = {nid: idx for idx, nid in enumerate(outline)}
+    from web_evidence import root_module_map
+
+    roots, root_of = root_module_map(nodes)
+    root_rank = {rid: idx for idx, rid in enumerate(roots)}
+    issues: list[tuple[str, str, str | None]] = []
+    for nid in outline:
+        node = node_map.get(nid)
+        if not isinstance(node, dict):
+            continue
+        cur_root = root_of.get(nid, nid)
+        for raw_pre in _as_list(node.get("prerequisites")):
+            pre = _ident(raw_pre)
+            if pre not in pos or pre == nid:
+                continue
+            pre_root = root_of.get(pre, pre)
+            cur_root_node = node_map.get(cur_root) or {}
+            pre_root_node = node_map.get(pre_root) or {}
+            involves_module = cur_root_node.get("type") == "module" or pre_root_node.get("type") == "module"
+            if (
+                involves_module
+                and pre_root in root_rank
+                and cur_root in root_rank
+                and root_rank[pre_root] > root_rank[cur_root]
+            ):
+                issues.append(
+                    (
+                        "C04_MODULE_ORDER_REVERSED: node %s (module %s #%d) depends on later module %s #%d via %s"
+                        % (nid, cur_root, root_rank[cur_root] + 1, pre_root, root_rank[pre_root] + 1, pre),
+                        "prerequisites",
+                        nid,
+                    )
+                )
+            elif pos[pre] > pos[nid]:
+                issues.append(
+                    (
+                        "C04_PREREQUISITE_ORDER_REVERSED: node %s (order %d) depends on later node %s (order %d)"
+                        % (nid, pos[nid] + 1, pre, pos[pre] + 1),
+                        "prerequisites",
+                        nid,
+                    )
+                )
+    return issues
 
 
 def _find_cycle(graph: dict[str, list[str]]) -> list[str]:
@@ -650,7 +772,7 @@ def check_map(result: dict, cycle: Cycle, *, store: SchemaStore | None = None) -
     block_map = {claim.claim_id: claim for claim in document.claims}
     for claim in claims:
         claim_id = claim.get("claim_id")
-        block = block_map.get(claim_id)
+        block = block_map.get(claim_id) if isinstance(claim_id, str) else None
         if block is not None:
             if normalize_text(str(claim.get("claim_text", ""))) != normalize_text(block.text):
                 add_error(result, "C06_CLAIM_TEXT_DIFFERS", file=label, field="claim_text", claim_id=claim_id)
@@ -658,19 +780,68 @@ def check_map(result: dict, cycle: Cycle, *, store: SchemaStore | None = None) -
                 add_error(result, "C06_CLAIM_NODE_DIFFERS", file=label, field="node_id", claim_id=claim_id)
         if _ident(claim.get("node_id")) not in node_map:
             add_error(result, "C06_CLAIM_NODE_MISSING", file=cycle.label("claims"), field="node_id", claim_id=claim_id)
+    known_node_ids = set(node_map)
+    is_v2_policy = _is_policy_v2(policy)
     for entry in document.nodes:
         registered = _idset(entry.node.get("claim_ids"))
         actual = {claim.claim_id for claim in document.claims if claim.node_id == entry.node.get("id")}
         if registered != actual:
             add_error(result, "C06_NODE_CLAIM_SET_DIFFERS", file=label, field="claim_ids", node_id=entry.node.get("id"))
+        node_id = entry.node.get("id")
+        remediation_refs = [
+            _ident(item)
+            for task in _as_list(entry.node.get("practice_tasks"))
+            if isinstance(task, dict)
+            for item in _as_list(task.get("remediation_node_ids"))
+        ]
+        dangling_remediation = sorted(set(remediation_refs) - known_node_ids)
+        if dangling_remediation:
+            add_error(
+                result,
+                "C04_REMEDIATION_NODE_DANGLING: %s" % ", ".join(dangling_remediation),
+                file=label,
+                field="practice_tasks.remediation_node_ids",
+                node_id=node_id,
+            )
+        if is_v2_policy and entry.node.get("type") == "knowledge_point" and entry.node.get("priority") == "core":
+            rationale = entry.node.get("selection_rationale")
+            if not isinstance(rationale, str) or not rationale.strip():
+                add_error(
+                    result,
+                    "C05_CORE_SELECTION_RATIONALE_MISSING",
+                    file=label,
+                    field="selection_rationale",
+                    node_id=node_id,
+                )
+            tasks = [
+                task
+                for task in _as_list(entry.node.get("practice_tasks"))
+                if isinstance(task, dict)
+                and isinstance(task.get("task"), str)
+                and task["task"].strip()
+                and isinstance(task.get("rubric"), str)
+                and task["rubric"].strip()
+            ]
+            if not tasks:
+                add_error(
+                    result,
+                    "C05_CORE_PRACTICE_TASKS_MISSING",
+                    file=label,
+                    field="practice_tasks",
+                    node_id=node_id,
+                )
     return projection
 
 
 def _dfs_order(nodes: list[dict]) -> list[str]:
     children = {_ident(node.get("id")): [_ident(item) for item in _as_list(node.get("child_ids"))] for node in nodes}
     order: list[str] = []
+    seen: set[str] = set()
 
     def walk(node_id: str) -> None:
+        if node_id in seen:
+            return
+        seen.add(node_id)
         order.append(node_id)
         for child in children.get(node_id, []):
             walk(child)
@@ -707,8 +878,13 @@ def check_claims(result: dict, cycle: Cycle, *, policy: dict | None = None) -> d
     if len(evidence_ids) != len(set(evidence_ids)):
         add_error(result, "C08_EVIDENCE_ID_DUPLICATE", file=evidence_label, field="evidence")
     known_evidence = {_ident(item.get("evidence_id")): item for item in evidence if item.get("evidence_id") is not None}
+    seen_claims = set()
     for claim in claims:
         claim_id = claim.get("claim_id")
+        if isinstance(claim_id, str):
+            if claim_id in seen_claims:
+                add_error(result, "C08_CLAIM_ID_DUPLICATE", file=claims_label, field="claim_id", claim_id=claim_id)
+            seen_claims.add(claim_id)
         if claim.get("evidence_ids") is not None and not isinstance(claim.get("evidence_ids"), list):
             _structure_error(result, claims_label, "evidence_ids", "a JSON array")
         refs = [ref for ref in _as_list(claim.get("evidence_ids")) if isinstance(ref, str)]
@@ -861,7 +1037,13 @@ def check_workflow(result: dict, cycle: Cycle, transitions: Transitions) -> None
         source, target = event.get("from_state"), event.get("to_state")
         if source is None:
             continue
-        if source in transitions.dynamic_resume:
+        if target is None:
+            if source in transitions.dynamic_resume:
+                _check_resume_edge(result, transitions, history, index, label)
+            else:
+                add_error(result, "C11_ILLEGAL_TRANSITION: %s -> %s" % (source, target), file=label, field="state_history")
+            continue
+        if source in transitions.dynamic_resume and not transitions.is_allowed(source, target):
             _check_resume_edge(result, transitions, history, index, label)
             continue
         if not transitions.is_allowed(source, target):
@@ -904,6 +1086,14 @@ def _check_resume_edge(result: dict, transitions: Transitions, history: list[dic
     """
     event = history[index]
     source, target = event.get("from_state"), event.get("to_state")
+    if not isinstance(source, str) or not isinstance(target, str):
+        add_error(
+            result,
+            "C11_ILLEGAL_TRANSITION: %s -> %s (missing pause/resume states)" % (source, target),
+            file=label,
+            field="state_history",
+        )
+        return
     previous = history[index - 1] if index else None
     if previous is None or previous.get("to_state") != source or previous.get("from_state") != target:
         add_error(
@@ -938,7 +1128,7 @@ def check_manifest(result: dict, cycle: Cycle) -> None:
         add_error(result, "C13_CONTROLLED_FILE_HASH_CYCLE", file=label, field="artifacts")
     for item in artifacts:
         path = item.get("path")
-        if not is_safe_relpath(str(path)):
+        if not isinstance(path, str) or not is_safe_relpath(path):
             add_error(result, "C07_ARTIFACT_PATH_UNSAFE: %s" % path, file=label, field="path")
             continue
         target = cycle.path / path
@@ -1021,6 +1211,10 @@ def check_review(
         add_warning(result, "legacy review request without review_profile (read-only compatibility)")
     elif req_profile != policy.get("review_profile"):
         add_error(result, "C14_REVIEW_PROFILE_DIFFERS", file=label, field="review_profile")
+    if request.get("request_id") != request_id_resolved:
+        add_error(result, "C14_REVIEW_DIRECTORY_DIFFERS", file=label, field="request_id")
+    if request.get("release_cycle_id") != document(cycle, "workflow").get("release_cycle_id"):
+        add_error(result, "C14_REVIEW_CYCLE_DIFFERS", file=label, field="release_cycle_id")
     if request.get("execution_mode") != requirements.get("execution_mode"):
         add_error(result, "C09_EXECUTION_MODE_MIXED", file=label, field="execution_mode")
     req_hashes = _as_dict(request.get("input_hashes"))
@@ -1094,6 +1288,9 @@ def check_review(
         )
     if report.get("review_profile") is not None and report.get("review_profile") != policy.get("review_profile"):
         add_error(result, "C14_REVIEW_PROFILE_DIFFERS", file=report_label, field="review_profile")
+    if "calibration_policy" in policy and req_type == "BLIND_REVIEW":
+        if not request.get("calibration") or request["calibration"] != report.get("calibration"):
+            add_error(result, "C14_CALIBRATION_BINDING_DIFFERS", file=report_label, field="calibration")
     if report.get("execution_mode") != requirements.get("execution_mode"):
         add_error(result, "C09_EXECUTION_MODE_MIXED", file=report_label, field="execution_mode")
     rep_hashes = _as_dict(report.get("input_hashes"))
@@ -1219,6 +1416,8 @@ def check_review(
                 continue
             if finding.get("severity") in BLOCKING_SEVERITIES and finding.get("status") != "CLOSED":
                 add_error(result, "C17_BLOCKING_FINDING_OPEN: %s" % finding.get("finding_id"), file=report_label, field="findings")
+        for charter_issue in _charter_audit_problems(report, policy):
+            add_error(result, charter_issue, file=report_label, field="charter_audit")
         if _as_dict(policy.get("calibration_required_by_tier")).get(policy.get("scope_tier")):
             calibration = _as_dict(report.get("calibration"))
             if calibration.get("status") != "PASS_WITH_EVIDENCE":
@@ -1229,7 +1428,8 @@ def check_review(
         # report that records the fix, so it cannot exist at accept time.
         _check_closed_findings(result, cycle, report, report_label, store=store)
     if requirements.get("execution_mode") == "PRODUCTION" and check_acceptance:
-        _check_review_acceptance(result, cycle, request_id_resolved, report_label)
+        assert request_id_resolved is not None
+        _check_review_acceptance(result, cycle, request_id_resolved, request, report)
     if requirements.get("execution_mode") == "OFFLINE_FIXTURE" and report.get("verdict") == "PASS":
         add_error(result, "C09_FIXTURE_CANNOT_PASS", file=report_label, field="verdict")
     return {
@@ -1279,12 +1479,19 @@ def _load_review_pair(cycle: Cycle, request_id: str) -> tuple[dict, dict] | None
 
 
 def _blind_request_id(cycle: Cycle) -> str | None:
-    """G3 is decided by the blind review, never by a subset or a closure audit."""
+    """G3 is decided by the latest blind review, never by a subset or a closure audit."""
+    candidates: list[tuple[int, str, str]] = []
     for candidate in cycle.reviews:
         pair = _load_review_pair(cycle, candidate)
-        if pair is not None and pair[0].get("review_type") == "BLIND_REVIEW":
-            return candidate
-    return None
+        if pair is None or pair[0].get("review_type") != "BLIND_REVIEW":
+            continue
+        round_num, _ = _review_round_number(cycle, candidate)
+        created_at = str(pair[0].get("created_at") or "")
+        candidates.append((round_num, created_at, candidate))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][2]
 
 
 def _closure_audit_records(
@@ -1326,6 +1533,13 @@ def _closure_audit_records(
             ):
                 for message in store.errors(name, payload):
                     reject("C17_CLOSURE_AUDIT_INVALID", "%s %s" % (file_name, message))
+        if request.get("release_cycle_id") != document(cycle, "workflow").get("release_cycle_id"):
+            reject("C17_CLOSURE_AUDIT_REQUEST_MISMATCH", "audit belongs to another cycle")
+        profile = document(cycle, "policy").get("review_profile")
+        if request.get("review_profile") != report.get("review_profile") or request.get("review_profile") not in (None, profile):
+            reject("C17_CLOSURE_AUDIT_REQUEST_MISMATCH", "review profile differs from request or cycle")
+        if request.get("execution_mode") != requirements.get("execution_mode"):
+            reject("C17_CLOSURE_AUDIT_REQUEST_MISMATCH", "request execution mode differs from cycle")
         if request.get("request_id") != candidate or report.get("request_id") != candidate:
             reject("C17_CLOSURE_AUDIT_REQUEST_MISMATCH", "request and report must name %s" % candidate)
         if report.get("verdict") != "PASS":
@@ -1359,18 +1573,8 @@ def _closure_audit_records(
             reject("C17_CLOSURE_AUDIT_EMPTY", "closure_results must not be empty", "closure_results")
         requested = _idset(request.get("finding_ids"))
         if production:
-            acceptance_path = cycle.review_dir(candidate) / "acceptance.json"
-            if not acceptance_path.is_file():
-                reject("C17_CLOSURE_AUDIT_NOT_ACCEPTED", "acceptance.json is missing")
-            else:
-                try:
-                    acceptance, _ = read_json_strict(acceptance_path)
-                except InputError:
-                    acceptance = None
-                if not isinstance(acceptance, dict) or acceptance.get("decision") != "ACCEPTED":
-                    reject("C17_CLOSURE_AUDIT_NOT_ACCEPTED", "the audit was not accepted")
-                elif acceptance.get("report_sha256") != sha256_file(cycle.review_dir(candidate) / "review-report.json"):
-                    reject("C17_CLOSURE_AUDIT_NOT_ACCEPTED", "the acceptance binds another report")
+            if not _check_review_acceptance(result, cycle, candidate, request, report):
+                reject("C17_CLOSURE_AUDIT_NOT_ACCEPTED", "acceptance is missing or inconsistent")
         if not valid:
             continue
         for item in results:
@@ -1381,7 +1585,10 @@ def _closure_audit_records(
             if finding_id not in requested:
                 reject("C17_CLOSURE_AUDIT_UNREQUESTED", "%s was not part of the audit request" % finding_id)
                 continue
-            records.setdefault(finding_id, item)
+            if finding_id in records and records[finding_id] != item:
+                reject("C17_CLOSURE_AUDIT_CONFLICT", f"conflicting closure results for {finding_id}")
+                continue
+            records[finding_id] = item
     return records
 
 
@@ -1420,31 +1627,66 @@ def _check_closed_findings(
         if not isinstance(evidence_ref, str) or not is_safe_relpath(evidence_ref):
             add_error(result, "C17_CLOSURE_AUDIT_EVIDENCE_MISSING: %s" % finding_id, file=report_label, field="findings")
             continue
-        candidates = [cycle.path / evidence_ref, Path.cwd() / evidence_ref, SKILL_ROOT / evidence_ref]
-        if not any(candidate.is_file() for candidate in candidates):
+        evidence = (cycle.path / evidence_ref).resolve()
+        if not evidence.is_relative_to(cycle.path.resolve()) or not evidence.is_file():
             add_error(result, "C17_CLOSURE_AUDIT_EVIDENCE_MISSING: %s" % evidence_ref, file=report_label, field="findings")
 
 
-def _check_review_acceptance(result: dict, cycle: Cycle, request_id: str | None, report_label: str) -> None:
-    """Production reviews are accepted through the controlled entry, not by hand."""
-    if request_id is None:
-        add_error(result, "G3_REVIEW_NOT_ACCEPTED: a review request id is required", file=CYCLE_FILES["review"])
-        return
-    path = cycle.review_dir(request_id) / "acceptance.json"
-    if not path.is_file():
-        add_error(result, "G3_REVIEW_NOT_ACCEPTED: acceptance.json is missing", file=CYCLE_FILES["review"])
-        return
+def _check_review_acceptance(result: dict, cycle: Cycle, request_id: str, request: dict, report: dict) -> bool:
+    """Verify the receipt against the report and the controlled artifact inventory."""
+    folder = cycle.review_dir(request_id)
+    prefix = f"{CYCLE_FILES['review']}/{request_id}/"
+    label = prefix + "acceptance.json"
     try:
-        acceptance, _ = read_json_strict(path)
-    except InputError as exc:
-        add_error(result, "G3_REVIEW_NOT_ACCEPTED: %s" % exc, file=CYCLE_FILES["review"])
-        return
+        acceptance, _ = read_json_strict(folder / "acceptance.json")
+    except (InputError, OSError) as exc:
+        add_error(result, f"G3_REVIEW_NOT_ACCEPTED: {exc}", file=label)
+        return False
     if not isinstance(acceptance, dict) or acceptance.get("decision") != "ACCEPTED":
-        add_error(result, "G3_REVIEW_NOT_ACCEPTED: decision is not ACCEPTED", file=CYCLE_FILES["review"])
-        return
-    report_path = cycle.review_dir(request_id) / "review-report.json"
-    if report_path.is_file() and acceptance.get("report_sha256") != sha256_file(report_path):
-        add_error(result, "G3_REVIEW_ACCEPTANCE_STALE", file=CYCLE_FILES["review"], field="report_sha256")
+        add_error(result, "G3_REVIEW_NOT_ACCEPTED: decision is not ACCEPTED", file=label)
+        return False
+    expected = {
+        "schema_version": "1.0",
+        "request_id": request_id,
+        "report_sha256": sha256_file(folder / "review-report.json"),
+        "input_hashes": report.get("input_hashes"),
+        "verdict": report.get("verdict"),
+        "scores_total": _as_dict(report.get("scores")).get("total"),
+    }
+    if "calibration" in acceptance or report.get("calibration") is not None:
+        expected["calibration"] = report.get("calibration")
+    if "request_sha256" in acceptance:
+        expected["request_sha256"] = sha256_file(folder / "review-request.json")
+    valid = True
+    for field_name, value in expected.items():
+        if field_name not in acceptance or acceptance[field_name] != value or (
+            field_name == "scores_total" and isinstance(acceptance[field_name], bool)
+        ):
+            add_error(result, "G3_REVIEW_ACCEPTANCE_STALE", file=label, field=field_name)
+            valid = False
+    try:
+        requested, reported, accepted = (
+            datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            for value in (request.get("created_at"), report.get("created_at"), acceptance.get("accepted_at"))
+        )
+        ordered = all(t.tzinfo is not None for t in (requested, reported, accepted)) and requested <= reported <= accepted
+    except ValueError:
+        ordered = False
+    if not ordered:
+        add_error(result, "G3_REVIEW_ACCEPTANCE_STALE", file=label, field="accepted_at")
+        valid = False
+    # check_manifest verifies bytes of listed files. Also reject absent registrations.
+    inventory = {a.get("path"): a.get("artifact_type") for a in records(cycle, "manifest", "artifacts")
+                 if isinstance(a.get("path"), str)}
+    required = {"review-request.json": "REVIEW_REQUEST", "review-report.json": "REVIEW_REPORT",
+                "acceptance.json": "OTHER"}
+    if (folder / "review-round.json").is_file():
+        required["review-round.json"] = "OTHER"
+    for filename, kind in required.items():
+        if inventory.get(prefix + filename) != kind:
+            add_error(result, "G3_REVIEW_UNREGISTERED", file=prefix + filename, field="artifact_type")
+            valid = False
+    return valid
 
 
 # --------------------------------------------------------------------------
@@ -1464,8 +1706,14 @@ def gate_g1(result: dict, cycle: Cycle, *, store: SchemaStore) -> None:
 
 
 def gate_g2_r1(result: dict, cycle: Cycle, *, store: SchemaStore) -> None:
-    require_file(result, cycle, "requirements", "policy", "evidence", "claims", "gaps")
-    validate_schemas(result, cycle, store, "evidence", "claims", "gaps")
+    gate_g1(result, cycle, store=store)
+    names = ("workflow", "evidence", "claims", "gaps")
+    require_file(result, cycle, *names)
+    validate_schemas(result, cycle, store, *names)
+    cycle_id = document(cycle, "workflow").get("release_cycle_id")
+    for name in ("evidence", "claims", "gaps", "manifest"):
+        if name in cycle.json and document(cycle, name).get("release_cycle_id") != cycle_id:
+            add_error(result, "G2_CYCLE_ID_DIFFERS", file=cycle.label(name), field="release_cycle_id")
     check_execution_mode(result, cycle)
     check_claims(result, cycle)
     claims = [claim for claim in _as_list(_as_dict(cycle.json.get("claims")).get("claims")) if isinstance(claim, dict)]
@@ -1479,26 +1727,53 @@ def gate_g2_r1(result: dict, cycle: Cycle, *, store: SchemaStore) -> None:
 
 def gate_g2_r2(result: dict, cycle: Cycle, *, store: SchemaStore, transitions: Transitions) -> None:
     gate_g2_r1(result, cycle, store=store)
+    result["data"]["gate"] = "G2-R2"
+    require_file(result, cycle, "architecture", "scope")
+    validate_schemas(result, cycle, store, "architecture", "scope")
+    if document(cycle, "scope").get("release_cycle_id") != document(cycle, "workflow").get("release_cycle_id"):
+        add_error(result, "G2_CYCLE_ID_DIFFERS", file=cycle.label("scope"), field="release_cycle_id")
+    if not result["ok"]:
+        return
     check_scope(result, cycle)
     check_architecture(result, cycle)
-    workflow = _as_dict(cycle.json.get("workflow"))
-    passed = [
-        event
-        for event in workflow.get("state_history") or []
-        if (event.get("gate_results") or {}).get("G2-R1") == "PASS"
-        and event.get("from_state") in ("RESEARCH_PHASE1", "EVIDENCE_PHASE1")
-    ]
-    if not passed:
+    check_workflow(result, cycle, transitions)
+    history = document(cycle, "workflow")["state_history"]
+    # Rollback invalidates the affected round. Pausing and resuming do not.
+    first = approved = second = False
+    for event in history:
+        source, target = event.get("from_state"), event["to_state"]
+        if source in transitions.dynamic_resume:
+            continue
+        if target in ("PROJECT_INITIALIZED", "RESEARCH_PHASE1", "EVIDENCE_PHASE1"):
+            first = approved = second = False
+        elif target == "ARCHITECTURE_DESIGN":
+            if source == "EVIDENCE_PHASE1":
+                first = _as_dict(event.get("gate_results")).get("G2-R1") == "PASS"
+            approved = second = False
+        elif target == "RESEARCH_PHASE2":
+            if source == "ARCHITECTURE_REVIEW":
+                approved = first and _as_dict(event.get("gate_results")).get("ARCHITECTURE_BASELINE_APPROVED") == "PASS"
+            second = False
+        elif target == "EVIDENCE_PHASE2":
+            second = approved and source == "RESEARCH_PHASE2"
+    if not first:
         add_error(result, "G2R2_ROUND_ONE_NOT_RECORDED", file=cycle.label("workflow"), field="state_history")
-    result["data"]["gate"] = "G2-R2"
+    if not second:
+        add_error(result, "G2R2_ROUND_TWO_NOT_RECORDED", file=cycle.label("workflow"), field="state_history")
+    node_ids = {node["id"] for node in records(cycle, "architecture", "nodes")}
+    for claim in records(cycle, "claims", "claims"):
+        if claim["node_id"] not in node_ids:
+            add_error(result, "C08_CLAIM_NODE_MISSING", file=cycle.label("claims"),
+                      field="node_id", claim_id=claim["claim_id"])
+    check_g2_sampling(result, cycle)
 
 
 def gate_g2(result: dict, cycle: Cycle, *, store: SchemaStore, transitions: Transitions) -> None:
-    # Round one must already be recorded on the edge that left EVIDENCE_PHASE1;
-    # round two is evaluated here, and the caller records this outcome.
     gate_g2_r2(result, cycle, store=store, transitions=transitions)
-    require_file(result, cycle, "requirements", "policy", "architecture", "scope")
-    validate_schemas(result, cycle, store, "requirements", "policy", "architecture", "scope")
+    result["data"]["gate"] = "G2"
+
+
+def check_g2_sampling(result: dict, cycle: Cycle) -> None:
     claims = records(cycle, "claims", "claims")
     plan = non_core_sample(document(cycle, "policy"), claims)
     result["data"]["sampling_plan"] = plan
@@ -1521,7 +1796,6 @@ def gate_g2(result: dict, cycle: Cycle, *, store: SchemaStore, transitions: Tran
                 file=cycle.label("claims"),
                 field="claims",
             )
-    result["data"]["gate"] = "G2"
 
 
 def review_entries(cycle: Cycle) -> list[tuple[str, dict, dict]]:
@@ -1564,20 +1838,34 @@ def current_standard_review_entries(
     contribute verdicts or consensus scores.  Requests without a round sidecar
     are legacy round-one attempts.
     """
-    blind_entries: list[tuple[int, tuple[str, dict, dict]]] = []
-    problems: list[str] = []
-    for entry in review_entries(cycle):
-        request_id, request, report = entry
-        if request.get("review_type") != "BLIND_REVIEW" or report.get("review_type") != "BLIND_REVIEW":
+    requests = []
+    problems = []
+    for rid in cycle.reviews:
+        try:
+            request, _ = read_json_strict(cycle.review_dir(rid) / "review-request.json")
+        except InputError:
+            request = None
+        if not isinstance(request, dict) or request.get("review_type") not in (
+            "BLIND_REVIEW", "CLOSURE_AUDIT", "ARCHITECTURE_REVIEW"
+        ):
+            problems.append(f"G3_STANDARD_REQUEST_INVALID: {rid}")
             continue
-        review_round, problem = _review_round_number(cycle, request_id)
+        if request.get("review_type") != "BLIND_REVIEW":
+            continue
+        number, problem = _review_round_number(cycle, rid)
         if problem:
             problems.append(problem)
-        blind_entries.append((review_round, entry))
-    if not blind_entries:
-        return [], problems
-    latest_round = max(item[0] for item in blind_entries)
-    entries = [entry for review_round, entry in blind_entries if review_round == latest_round]
+        requests.append((number, rid))
+    latest = max((number for number, _ in requests), default=0)
+    entries = []
+    for number, rid in requests:
+        if number != latest:
+            continue
+        pair = _load_review_pair(cycle, rid)
+        if pair is None or pair[1].get("review_type") != "BLIND_REVIEW":
+            problems.append(f"G3_STANDARD_REVIEW_INCOMPLETE: {rid} round {latest}")
+            continue
+        entries.append((rid, *pair))
     return entries, problems
 
 
@@ -1847,6 +2135,9 @@ def _calibration_metrics_problem(
         for value in (declared_defect, declared_clean, declared_total)
     ):
         return "sample_counts must carry integer defect/clean/total values"
+    declared_defect = cast(int, declared_defect)
+    declared_clean = cast(int, declared_clean)
+    declared_total = cast(int, declared_total)
     if declared_defect != len(defects):
         return "declared defect sample count %d differs from the %d unique truth samples" % (
             declared_defect,
@@ -2449,6 +2740,54 @@ def _calibration_binding_problem(cycle: Cycle, report: dict, policy: dict) -> st
     """
     tier = str(policy.get("scope_tier"))
     required = _as_dict(policy.get("calibration_required_by_tier")).get(tier)
+    if "calibration_policy" in policy:
+        from calibration import problem
+        anchor_time: float | None = None
+        workflow = _as_dict(cycle.json.get("workflow"))
+        if workflow.get("current_state") in ("COMPLETED", "COMPLETED_WITH_DEGRADATION", "CANCELLED"):
+            rid = report.get("request_id")
+            if isinstance(rid, str) and is_id(rid):
+                acc_rel = "%s/%s/acceptance.json" % (CYCLE_FILES["review"], rid)
+                acc_entry = next(
+                    (
+                        item
+                        for item in records(cycle, "manifest", "artifacts")
+                        if item.get("path") == acc_rel and item.get("artifact_type") == "OTHER"
+                    ),
+                    None,
+                )
+                acc_path = cycle.review_dir(rid) / "acceptance.json"
+                rep_path = cycle.review_dir(rid) / "review-report.json"
+                if acc_entry is not None and acc_path.is_file() and rep_path.is_file():
+                    try:
+                        acc_obj, _ = read_json_strict(acc_path)
+                        if (
+                            isinstance(acc_obj, dict)
+                            and acc_obj.get("decision") == "ACCEPTED"
+                            and acc_obj.get("request_id") == rid
+                            and acc_entry.get("bytes") == acc_path.stat().st_size
+                            and acc_entry.get("sha256") == sha256_file(acc_path)
+                            and acc_obj.get("report_sha256") == sha256_file(rep_path)
+                        ):
+                            ts = acc_obj.get("accepted_at") or report.get("created_at")
+                            if isinstance(ts, str) and ts.strip():
+                                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                                if dt.tzinfo is not None:
+                                    anchor_time = dt.timestamp()
+                    except (InputError, OSError, ValueError):
+                        pass
+            if anchor_time is None:
+                ts = report.get("created_at") or workflow.get("updated_at")
+                if isinstance(ts, str) and ts.strip():
+                    try:
+                        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                        if dt.tzinfo is not None:
+                            anchor_time = dt.timestamp()
+                    except ValueError:
+                        pass
+        return problem(policy, cycle.path, report.get("calibration"), anchor_time=anchor_time)
+    if policy.get("assurance_tier") == "HIGH_ASSURANCE" and not required:
+        return "High Assurance requires calibration"
     if not required:
         return None
     calibration = _as_dict(report.get("calibration"))
@@ -2572,6 +2911,8 @@ def _standard_g3(
             "scores_total": _report_total(report),
             "calibration_status": _as_dict(report.get("calibration")).get("status"),
             "independence_level": report.get("independence_level"),
+            "attestation_level": report.get("attestation_level"),
+            "isolation_level": report.get("isolation_level"),
             "blocking_findings": _blocking_finding_ids(report),
         }
         summaries.append(summary)
@@ -2587,7 +2928,7 @@ def _standard_g3(
         if calibration_problem:
             add_error(
                 result,
-                "G3_STANDARD_CALIBRATION_REQUIRED: %s %s" % (review_request_id, calibration_problem),
+                "G3_CALIBRATION_INVALID: %s %s" % (review_request_id, calibration_problem),
                 file=label,
                 field="calibration",
             )
@@ -2611,6 +2952,8 @@ def _standard_g3(
             % len(entries),
             file=label,
         )
+    if any(s["attestation_level"] not in ("HOST_LOGGED", "ATTESTED_BY_HOST") for s in summaries):
+        add_warning(result, "Standard reviewer independence is not fully host-attested.")
     run_ids = [summary["reviewer_run_id"] for summary in summaries if summary.get("reviewer_run_id")]
     if len(set(run_ids)) != len(run_ids):
         add_error(
@@ -2682,7 +3025,9 @@ def _standard_g3(
         )
     if adjudication is not None and not problems:
         method = "HUMAN"
-        consensus = float(adjudication.get("consensus_score"))
+        adjudication_score = adjudication.get("consensus_score")
+        assert _is_number(adjudication_score)
+        consensus = float(adjudication_score)
         standard["adjudication"] = {
             "decision": adjudication.get("decision"),
             "actor": adjudication.get("actor"),
@@ -2748,7 +3093,9 @@ def gate_g3(result: dict, cycle: Cycle, *, store: SchemaStore, request_id: str |
                 add_error(result, str(error), file=REUSE_RECORD)
                 return
             if inherited is not None:
-                result["data"].update(gate="G3", review=inherited)
+                inherited_view = dict(inherited)
+                inherited_view["g3_eligible"] = result["ok"]
+                result["data"].update(gate="G3", review=inherited_view)
                 return
     policy = _as_dict(cycle.json.get("policy"))
     profile = policy.get("review_profile")
@@ -2779,6 +3126,11 @@ def gate_g3(result: dict, cycle: Cycle, *, store: SchemaStore, request_id: str |
             require_full_coverage=True,
         )
         result["data"]["review"] = review
+        for rid, _, report in review_entries(cycle):
+            if rid == resolved_request:
+                issue = _calibration_binding_problem(cycle, report, policy)
+                if issue:
+                    add_error(result, "G3_CALIBRATION: " + issue, file=CYCLE_FILES["review"])
         if not review.get("present"):
             add_error(result, "G3_REVIEW_REPORT_REQUIRED", file=CYCLE_FILES["review"])
         elif review.get("verdict") != "PASS":
@@ -2787,6 +3139,29 @@ def gate_g3(result: dict, cycle: Cycle, *, store: SchemaStore, request_id: str |
                 "G3_REVIEW_NOT_PASSED: %s" % review.get("verdict"),
                 file=CYCLE_FILES["review"],
             )
+    if "calibration_policy" in policy:
+        if profile == "STANDARD_DUAL_REVIEW":
+            entries = current_standard_review_entries(cycle)[0]
+        elif profile == "DEEP_SHARDED_DUAL_REVIEW":
+            deep_active = _deep_active_blind_request_ids(cycle)
+            entries = [
+                entry for entry in review_entries(cycle)
+                if entry[0] in deep_active
+            ]
+        else:
+            entries = review_entries(cycle)
+        disclosures = {rid: rep.get("calibration") for rid, _, rep in entries
+                       if rep.get("review_type") == "BLIND_REVIEW"
+                       and (profile != "LITE_SINGLE_REVIEW" or rid == resolved_request)}
+        result["data"]["review"]["calibration"] = disclosures
+        result["data"]["review"]["calibration_policy"] = policy["calibration_policy"]
+        if any(_as_dict(block).get("status") != "PASS_WITH_EVIDENCE" for block in disclosures.values()):
+            add_warning(result, "Calibration not established for all reviews. See review.calibration for limitations.")
+        if not disclosures:
+            add_error(result, "G3_CALIBRATION_DISCLOSURE_MISSING", file=CYCLE_FILES["review"])
+    result["data"]["review"]["g3_eligible"] = result["ok"]
+    if profile == "STANDARD_DUAL_REVIEW" and not result["ok"]:
+        result["data"]["review"]["verdict"] = "FAIL"
     result["data"]["gate"] = "G3"
 
 
@@ -3316,7 +3691,11 @@ def validate_adjudication(
 
 
 def expected_package_payload(plan: Mapping[str, Any], scope_kind_value: str, scope_ref: Any) -> dict[str, Any]:
-    """Deterministic package payload: the exact reviewed material, no host paths."""
+    """Deterministic package payload: the exact reviewed material, no host paths.
+
+    Callers pass a schema-validated Deep shard plan. Malformed shard containers
+    or entries are tolerated defensively and contribute no reviewed node ids.
+    """
     payload: dict[str, Any] = {
         "kind": "DEEP_REVIEW_PACKAGE",
         "schema_version": "1.0",
@@ -3326,11 +3705,13 @@ def expected_package_payload(plan: Mapping[str, Any], scope_kind_value: str, sco
     }
     if scope_kind_value == "SHARD":
         payload["shard_id"] = scope_ref
-        payload["reviewed_node_ids"] = list(
-            (next((s for s in plan.get("shards", []) if s.get("shard_id") == scope_ref), {})).get(
-                "node_ids", []
-            )
+        shards = plan.get("shards")
+        matching = (
+            [shard for shard in shards if isinstance(shard, Mapping) and shard.get("shard_id") == scope_ref]
+            if isinstance(shards, list) else []
         )
+        node_ids = matching[0].get("node_ids") if matching else None
+        payload["reviewed_node_ids"] = list(node_ids) if isinstance(node_ids, list) else []
     else:
         payload["global_checks"] = list(GLOBAL_CHECKS)
     return payload
@@ -3406,8 +3787,13 @@ def derive_deep_architecture_approval(
         return None, _problem(code_missing, "no accepted architecture review (C) record found")
     candidates.sort(key=lambda entry: (entry[0], entry[1]))
     accepted_at, rid, latest = candidates[-1]
-    acc = latest.get("acceptance") if isinstance(latest.get("acceptance"), Mapping) else {}
-    verdict = (acc.get("report_verdict") or acc.get("verdict") or (latest.get("report") or {}).get("verdict"))
+    acc = latest.get("acceptance")
+    if not isinstance(acc, Mapping):
+        acc = {}
+    report_data = latest.get("report")
+    if not isinstance(report_data, Mapping):
+        report_data = {}
+    verdict = (acc.get("report_verdict") or acc.get("verdict") or report_data.get("verdict"))
     if verdict != "PASS":
         return None, _problem(
             code_not_pass,
@@ -3671,12 +4057,25 @@ def deep_g3(cycle_data: Mapping[str, Any]) -> dict[str, Any]:
     package_file_hashes: Mapping[str, str] = cycle_data.get("package_file_hashes") or {}
 
     # Step 6: Group reports, check profile/scope, qualification, coverage, global checks, P0/P1 divergence
+    freeze_sha_active = cycle_data.get("freeze_sha256") or actual.get("final_text_freeze_sha256")
+    plan_sha_active = str(plan_sha256 or actual.get("shard_plan_sha256") or "")
+    exec_mode_cycle = requirements.get("execution_mode") if isinstance(requirements, Mapping) else None
     reviews = [item for item in (cycle_data.get("reviews") or []) if isinstance(item, Mapping)]
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for item in reviews:
         req = item.get("request")
         report = item.get("report")
+        req_type = req.get("review_type") if isinstance(req, Mapping) else None
+        rep_type = report.get("review_type") if isinstance(report, Mapping) else None
+        if req_type != "BLIND_REVIEW" and rep_type != "BLIND_REVIEW":
+            continue
+        if not _is_active_deep_blind(item, freeze_sha_active, plan_sha_active):
+            continue
         if not isinstance(report, Mapping):
+            if item.get("review_round") == 3 and isinstance(req, Mapping):
+                req_scope = _report_scope(req)
+                if req_scope is not None:
+                    grouped.setdefault(req_scope[1], []).append(item)
             continue
         if report.get("review_type") != "BLIND_REVIEW":
             continue
@@ -3694,6 +4093,52 @@ def deep_g3(cycle_data: Mapping[str, Any]) -> dict[str, Any]:
                     )
                 )
                 continue
+            for pf in req.get("package_files") or []:
+                if isinstance(pf, Mapping) and REVIEW_FORBIDDEN.search(str(pf.get("path") or "")):
+                    problems.append(
+                        _problem(
+                            "C14_FORBIDDEN_REVIEW_INPUT",
+                            "forbidden blind review input %s in %s" % (pf.get("path"), item.get("request_id")),
+                        )
+                    )
+        pkg_prob = item.get("package_problem")
+        if pkg_prob and not str(pkg_prob).startswith("C14_FORBIDDEN_REVIEW_INPUT"):
+            problems.append(_problem("G3_DEEP_PACKAGE_STALE", str(pkg_prob)))
+        for finding in report.get("findings") or []:
+            if isinstance(finding, Mapping) and finding.get("severity") in BLOCKING_SEVERITIES and finding.get("status") != "CLOSED":
+                problems.append(
+                    _problem(
+                        "C17_BLOCKING_FINDING_OPEN",
+                        "report %s has unclosed blocking finding %s"
+                        % (item.get("request_id"), finding.get("finding_id")),
+                    )
+                )
+        audit_check = report.get("claim_coverage_audit") or {}
+        if audit_check.get("unregistered_core_claim_count", 1) != 0:
+            problems.append(
+                _problem(
+                    "C17_UNREGISTERED_CORE_ASSERTION",
+                    "report %s has unregistered_core_claim_count=%r"
+                    % (item.get("request_id"), audit_check.get("unregistered_core_claim_count")),
+                )
+            )
+        if audit_check.get("coverage_complete") is not True:
+            problems.append(
+                _problem(
+                    "C16_REVIEW_COVERAGE_INCOMPLETE",
+                    "report %s claim_coverage_audit.coverage_complete is not true" % item.get("request_id"),
+                )
+            )
+        if (exec_mode_cycle == "OFFLINE_FIXTURE" or report.get("execution_mode") == "OFFLINE_FIXTURE") and report.get("verdict") == "PASS":
+            problems.append(
+                _problem(
+                    "C09_FIXTURE_CANNOT_PASS",
+                    "OFFLINE_FIXTURE review %s cannot pass G3" % item.get("request_id"),
+                )
+            )
+        for charter_issue in _charter_audit_problems(report, policy):
+            code = charter_issue.split(":", 1)[0].strip()
+            problems.append(_problem(code, "%s (%s)" % (charter_issue, item.get("request_id"))))
         scope = _report_scope(report)
         if scope is None:
             problems.append(
@@ -3768,8 +4213,6 @@ def deep_g3(cycle_data: Mapping[str, Any]) -> dict[str, Any]:
                         "scope %s report %s payload hash differs from the reviewed package" % (key, rid),
                     )
                 )
-            if item.get("package_problem"):
-                problems.append(_problem("G3_DEEP_PACKAGE_STALE", str(item["package_problem"])))
             run_id = report.get("reviewer_run_id")
             if isinstance(run_id, str) and run_id:
                 run_ids.append(run_id)
@@ -4026,32 +4469,38 @@ def _deep_pairs(cycle: Cycle) -> list[dict]:
             if not isinstance(pkg_files, list) or not pkg_files:
                 pkg_problem = "request %s lacks package_files" % request_id
             else:
-                first = pkg_files[0]
-                pkg_rel = first.get("path") if isinstance(first, dict) else None
-                if not isinstance(pkg_rel, str) or not is_safe_relpath(pkg_rel):
-                    pkg_problem = "request %s package path invalid" % request_id
-                else:
+                for idx, entry in enumerate(pkg_files):
+                    pkg_rel = entry.get("path") if isinstance(entry, dict) else None
+                    if not isinstance(pkg_rel, str) or not is_safe_relpath(pkg_rel):
+                        pkg_problem = "request %s package path invalid" % request_id
+                        break
+                    if REVIEW_FORBIDDEN.search(pkg_rel):
+                        pkg_problem = "C14_FORBIDDEN_REVIEW_INPUT: %s in %s" % (pkg_rel, request_id)
+                        break
                     pkg_full = cycle.path / pkg_rel
                     if not pkg_full.is_file():
                         pkg_problem = "request %s package file missing: %s" % (request_id, pkg_rel)
-                    else:
-                        raw_pkg = pkg_full.read_bytes()
-                        if sha256_bytes(raw_pkg) != first.get("sha256") or len(raw_pkg) != first.get("bytes"):
-                            pkg_problem = "request %s package outer sha256/bytes mismatch" % request_id
-                        else:
-                            m_entry = manifest_map.get(pkg_rel)
-                            if m_entry is not None and (
-                                m_entry.get("sha256") != sha256_bytes(raw_pkg) or m_entry.get("bytes") != len(raw_pkg)
-                            ):
-                                pkg_problem = "manifest package outer hash mismatch for %s" % pkg_rel
-                            else:
-                                try:
-                                    pkg_obj = loads_exact(raw_pkg.decode("utf-8"))
-                                    if isinstance(pkg_obj, dict) and isinstance(pkg_obj.get("payload"), dict):
-                                        if pkg_obj.get("package_payload_sha256") != package_payload_sha256(pkg_obj["payload"]):
-                                            pkg_problem = "package payload_sha256 mismatch in %s" % pkg_rel
-                                except (UnicodeDecodeError, DeepContractError):
-                                    pkg_problem = "package JSON invalid: %s" % pkg_rel
+                        break
+                    raw_pkg = pkg_full.read_bytes()
+                    if sha256_bytes(raw_pkg) != entry.get("sha256") or len(raw_pkg) != entry.get("bytes"):
+                        pkg_problem = "request %s package outer sha256/bytes mismatch (%s)" % (request_id, pkg_rel)
+                        break
+                    m_entry = manifest_map.get(pkg_rel)
+                    if m_entry is not None and (
+                        m_entry.get("sha256") != sha256_bytes(raw_pkg) or m_entry.get("bytes") != len(raw_pkg)
+                    ):
+                        pkg_problem = "manifest package outer hash mismatch for %s" % pkg_rel
+                        break
+                    if idx == 0 or pkg_rel.endswith("/package.json") or pkg_rel == "package.json":
+                        try:
+                            pkg_obj = loads_exact(raw_pkg.decode("utf-8"))
+                            if isinstance(pkg_obj, dict) and isinstance(pkg_obj.get("payload"), dict):
+                                if pkg_obj.get("package_payload_sha256") != package_payload_sha256(pkg_obj["payload"]):
+                                    pkg_problem = "package payload_sha256 mismatch in %s" % pkg_rel
+                                    break
+                        except (UnicodeDecodeError, DeepContractError):
+                            pkg_problem = "package JSON invalid: %s" % pkg_rel
+                            break
 
         pairs.append(
             {
@@ -4181,6 +4630,9 @@ def _deep_cycle_data(cycle: Cycle, policy: dict) -> tuple[dict, list[dict]]:
             continue
         if req.get("review_type") not in ("BLIND_REVIEW", "ARCHITECTURE_REVIEW"):
             continue
+        if req.get("review_type") == "BLIND_REVIEW" and not _is_active_deep_blind(item, freeze_sha, plan_sha):
+            if acc is None:
+                continue
         if acc is None:
             if is_prod and rep is not None:
                 acceptance_problems.append("acceptance.json missing for %s" % item["request_id"])
@@ -4305,31 +4757,43 @@ def _deep_g3(result: dict, cycle: Cycle, *, store: SchemaStore, policy: dict) ->
     if freeze is not None and store is not None:
         for message in store.errors("deep-final-text-freeze", freeze):
             problems.append(_problem("G3_DEEP_FINAL_TEXT_NOT_FROZEN", "SCHEMA: %s" % message))
+    freeze_sha = data.get("freeze_sha256")
+    plan_sha = data.get("plan_sha256")
     for item in data.get("reviews") or []:
+        req = item["request"]
+        rep = item.get("report")
+        is_blind = req.get("review_type") == "BLIND_REVIEW" or (
+            isinstance(rep, Mapping) and rep.get("review_type") == "BLIND_REVIEW"
+        )
+        if is_blind and not _is_active_deep_blind(item, freeze_sha, plan_sha):
+            continue
         if store is not None:
-            for message in store.errors("review-request", item["request"]):
+            for message in store.errors("review-request", req):
                 problems.append(
                     _problem("G3_DEEP_PACKAGE_STALE", "REVIEW_REQUEST_INVALID %s: %s" % (item["request_id"], message))
                 )
-            if item.get("report") is not None:
-                for message in store.errors("review-report", item["report"]):
+            if rep is not None:
+                for message in store.errors("review-report", rep):
                     problems.append(
                         _problem(
                             "G3_DEEP_SCOPE_REPORT_INVALID",
                             "REVIEW_REPORT_INVALID %s: %s" % (item["request_id"], message),
                         )
                     )
-        # Reuse Standard calibration verification for Deep blind reviews (D-NEG-36)
-        rep = item.get("report")
-        if (
-            isinstance(rep, dict)
-            and rep.get("review_type") == "BLIND_REVIEW"
-            and rep.get("verdict") == "PASS"
-            and _as_dict(policy.get("calibration_required_by_tier")).get("Deep", True)
-        ):
-            cal_problem = _calibration_binding_problem(cycle, rep, policy)
-            if cal_problem is not None:
-                problems.append(_problem("G3_STANDARD_CALIBRATION_REQUIRED", "%s: %s" % (item["request_id"], cal_problem)))
+        if isinstance(rep, dict) and rep.get("review_type") == "BLIND_REVIEW":
+            report_label = "%s/%s/review-report.json" % (CYCLE_FILES["review"], item["request_id"])
+            closure_probe = new_result("CLOSURE_PROBE")
+            _check_closed_findings(closure_probe, cycle, rep, report_label, store=store)
+            for err in closure_probe["errors"]:
+                cond = str(err.get("condition") or "")
+                code = cond.split(":", 1)[0].strip() or "C17_CLOSURE_AUDIT_INVALID"
+                problems.append(_problem(code, "%s (%s)" % (cond, report_label)))
+            if rep.get("verdict") == "PASS":
+                if "calibration_policy" in policy and req.get("calibration") != rep.get("calibration"):
+                    problems.append(_problem("C14_CALIBRATION_BINDING_DIFFERS", item["request_id"]))
+                cal_problem = _calibration_binding_problem(cycle, rep, policy)
+                if cal_problem is not None:
+                    problems.append(_problem("G3_CALIBRATION_INVALID", "%s: %s" % (item["request_id"], cal_problem)))
 
     report = deep_g3(data)
     problems.extend(report.get("problems") or [])
@@ -4343,7 +4807,7 @@ def _deep_g3(result: dict, cycle: Cycle, *, store: SchemaStore, policy: dict) ->
 def check_deep_cycle_consistency(result: dict, cycle: Cycle, store: SchemaStore) -> None:
     """Contract-validator Deep consistency hook (§3.1 item 12)."""
     policy = _as_dict(cycle.json.get("policy"))
-    is_deep = policy.get("review_profile") == DEEP_PROFILE or policy.get("scope_tier") == "Deep"
+    is_deep = policy.get("review_profile") == DEEP_PROFILE
     plan_path = cycle.path / DEEP_PLAN_REL
     freeze_path = cycle.path / DEEP_FREEZE_REL
     if plan_path.is_file():
@@ -4393,635 +4857,37 @@ def check_deep_cycle_consistency(result: dict, cycle: Cycle, store: SchemaStore)
             )
 
 
-def case_name(cycle: Cycle) -> str:
-    """Return the confirmed case name: requirements.title up to the first separator.
-
-    ``HTTP 缓存机制（Standard 六方向）`` therefore yields ``HTTP 缓存机制``.
-    """
-    requirements = cycle.json.get("requirements")
-    title = requirements.get("title") if isinstance(requirements, dict) else None
-    name = title.strip() if isinstance(title, str) else ""
-    for separator in CASE_NAME_SEPARATORS:
-        position = name.find(separator)
-        if position > 0:
-            name = name[:position]
-            break
-    name = re.sub(r'[\\/:*?"<>|]', "-", name.strip())
-    return name or cycle.path.name
-
-
-def deliverable_html_name(cycle: Cycle) -> str:
-    """Return the formal page filename for the current release version."""
-    return "%s%s" % (case_name(cycle), DELIVERABLE_SUFFIX)
-
-
-def release_root(cycle: Cycle) -> Path:
-    """Return the release-version root that holds the formal page (the cycle dir)."""
-    return cycle.path
-
-
-def sidecar_html_path(cycle: Cycle, page: Path) -> str:
-    """Return the page path relative to the generated project root."""
-    try:
-        return page.resolve().relative_to(cycle.path.parents[1].resolve()).as_posix()
-    except ValueError:
-        return page.name
-
-
-def deliverable_html_path(cycle: Cycle) -> Path:
-    """Return the formal page location: ``<release-root>/<case name>系统化学习图谱.html``."""
-    return release_root(cycle) / deliverable_html_name(cycle)
-
-
-DELIVERY_LAYOUT_RELEASE_ROOT = "release-root"
-DELIVERY_LAYOUT_PROJECT_ROOT = "project-root"
-DELIVERY_LAYOUT_CYCLE = "cycle"
-DELIVERY_LAYOUTS = (DELIVERY_LAYOUT_RELEASE_ROOT, DELIVERY_LAYOUT_PROJECT_ROOT, DELIVERY_LAYOUT_CYCLE)
-
-
-def load_sidecar(cycle: Cycle) -> dict | None:
-    """Return the page metadata sidecar, or ``None`` when it is absent/invalid."""
-    path = cycle.path / CYCLE_FILES["sidecar"]
-    if not path.is_file():
-        return None
-    try:
-        value, _ = read_json_strict(path)
-    except Exception:  # noqa: BLE001 - a corrupt sidecar must not crash resolution
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def project_release_layout(cycle: Cycle) -> str | None:
-    """Return the project-level release layout marker, if the project records one."""
-    project_file = cycle.path.parents[1] / "project.json"
-    if not project_file.is_file():
-        return None
-    try:
-        value, _ = read_json_strict(project_file)
-    except Exception:  # noqa: BLE001
-        return None
-    layout = value.get("release_layout") if isinstance(value, dict) else None
-    return layout if isinstance(layout, str) else None
-
-
-def formal_html_path(cycle: Cycle) -> Path:
-    """Return the declared (or expected) formal page path at the release-version root."""
-    sidecar = load_sidecar(cycle)
-    declared = sidecar.get("html_path") if sidecar else None
-    if isinstance(declared, str) and declared:
-        relative = Path(declared)
-        if not relative.is_absolute() and ".." not in relative.parts:
-            return (cycle.path.parents[1] / relative).resolve()
-    return deliverable_html_path(cycle)
-
-
-def delivery_layout(cycle: Cycle) -> str:
-    """Return which delivery layout a cycle uses.
-
-    The versioned project marker and a sidecar that declares ``release-root`` are
-    authoritative: their formal page must exist, so a leftover copy in an earlier
-    location is never mistaken for the deliverable.  Frozen historical cycles
-    without either marker keep the two read-only fallback locations.
-    """
-    formal = formal_html_path(cycle)
-    if formal.is_file():
-        return DELIVERY_LAYOUT_RELEASE_ROOT
-    sidecar = load_sidecar(cycle)
-    if sidecar is not None and sidecar.get("html_location") == DELIVERY_LAYOUT_RELEASE_ROOT:
-        return DELIVERY_LAYOUT_RELEASE_ROOT
-    if project_release_layout(cycle) == "versioned":
-        return DELIVERY_LAYOUT_RELEASE_ROOT
-    if (cycle.path.parents[1] / "learning-map.html").is_file():
-        return DELIVERY_LAYOUT_PROJECT_ROOT
-    if (cycle.path / CYCLE_FILES["html"]).is_file():
-        return DELIVERY_LAYOUT_CYCLE
-    return DELIVERY_LAYOUT_RELEASE_ROOT
-
-
-def resolve_html_path(cycle: Cycle) -> tuple[Path, bool]:
-    """Return ``(page, historical)`` for a cycle.
-
-    The formal page lives at the release-version root
-    (``<release-root>/<case name>系统化学习图谱.html``).  Two earlier layouts stay
-    readable because their bytes are frozen evidence: the fifth-round
-    ``<project-root>/learning-map.html`` and the original
-    ``06-web/learning-map.html``.  A cycle that already uses the versioned layout
-    never falls back: callers must reject the missing formal page instead.
-    """
-    layout = delivery_layout(cycle)
-    if layout == DELIVERY_LAYOUT_RELEASE_ROOT:
-        return formal_html_path(cycle), False
-    if layout == DELIVERY_LAYOUT_PROJECT_ROOT:
-        return cycle.path.parents[1] / "learning-map.html", True
-    return cycle.path / CYCLE_FILES["html"], True
-
-
-VERIFICATION_DIRECTORY = "verification"
-DEFAULT_RENDER_REPORT = "render-verification.json"
-DEFAULT_EXPORT_REPORT = "export-verification.json"
-
-
-def cycle_release_entry(cycle: Cycle) -> dict | None:
-    """Return the ``releases/index.json`` entry for this cycle, if one exists."""
-    project_root = cycle.path.parents[1]
-    try:
-        index = load_release_index(project_root)
-    except InputError:
-        return None
-    if not isinstance(index, dict):
-        return None
-    try:
-        relative = cycle.path.relative_to(project_root / "releases").as_posix()
-    except ValueError:
-        return None
-    for entry in index.get("cycles") or []:
-        if isinstance(entry, dict) and entry.get("path") == relative:
-            return entry
-    return None
-
-
-def frozen_release_reason(cycle: Cycle) -> str | None:
-    """Return why the cycle's published bytes are read-only, or ``None`` if writable.
-
-    Only a versioned project's ACTIVE release accepts new artifacts.  The two
-    historical layouts are frozen evidence; so is every ARCHIVED release version
-    and any legacy index entry that does not name a release version.
-    """
-    if project_release_layout(cycle) != "versioned":
-        return "the project uses the historical read-only delivery layout"
-    entry = cycle_release_entry(cycle)
-    if entry is None:
-        return "the cycle is not registered in releases/index.json"
-    status = entry.get("status")
-    if status != "ACTIVE":
-        return "release version %s is %s" % (entry.get("release_version"), status)
-    if not entry.get("release_version"):
-        return "the release index entry does not name a release version"
-    return None
-
-
-def _normal_path(path: Path) -> str:
-    """Return an absolute, case-normalised path string for link comparisons."""
-    return os.path.normcase(os.path.abspath(str(path)))
-
-
-def _directory_is_real(directory: Path) -> bool:
-    """Return False when ``directory`` is (or sits behind) a link/junction redirect.
-
-    A report written under ``<project>/verification/`` must really land in that
-    directory.  A Windows directory junction is transparent to ``Path.resolve()``
-    when the *target* is resolved, so the allowed directory itself is checked:
-    its final component must not redirect elsewhere.
-    """
-    if not directory.exists():
-        return True
-    if not directory.is_dir():
-        return False
-    try:
-        real = directory.resolve()
-        parent_real = directory.parent.resolve()
-    except OSError:
-        return False
-    return _normal_path(real) == _normal_path(parent_real / directory.name)
-
-
-def _lands_inside(target: Path, directory: Path) -> bool:
-    """True when ``target`` is lexically under ``directory`` and really lands there."""
-    if not _directory_is_real(directory):
-        return False
-    lexical = Path(os.path.abspath(str(target)))
-    base = Path(os.path.abspath(str(directory)))
-    if not lexical.is_relative_to(base):
-        return False
-    try:
-        return Path(target).resolve().is_relative_to(directory.resolve())
-    except OSError:
-        return False
-
-
-def report_target_owner(target: Path) -> Path | None:
-    """Return the generated project directory that owns ``target``, if any.
-
-    Walk the parents of the resolved target and stop at the first directory that
-    carries a generated-project marker (``project.json`` or
-    ``releases/index.json``).  Paths outside every generated project return
-    ``None`` and are ordinary external destinations.
-    """
-    resolved = Path(target).resolve()
-    for parent in resolved.parents:
-        if (parent / "project.json").is_file() or (parent / "releases" / "index.json").is_file():
-            return parent
-    return None
-
-
-def report_target_freeze_reason(cycle: Cycle, target: Path) -> str | None:
-    """Return why writing a report to ``target`` would touch frozen release bytes.
-
-    The decision follows the actual write target instead of the input cycle: an
-    ACTIVE release version may not be used to overwrite another release version's
-    ``07-validation`` evidence, and a historical-layout project may not have its
-    project-root delivery page or cycle tree overwritten either.
-    """
-    project_root = cycle.path.parents[1]
-    project_resolved = project_root.resolve()
-    raw = Path(target)
-    resolved = raw.resolve()
-    owner = report_target_owner(resolved)
-    if owner is not None and owner.resolve() != project_resolved:
-        if _lands_inside(raw, owner / VERIFICATION_DIRECTORY):
-            return None
-        return (
-            "REPORT_PATH_FROZEN: %s resolves inside the frozen delivery of project %s; "
-            "write the report outside it or under a real %s/"
-            % (resolved.as_posix(), owner.name, VERIFICATION_DIRECTORY)
-        )
-    if project_release_layout(cycle) != "versioned":
-        if not resolved.is_relative_to(project_resolved):
-            return None
-        if _lands_inside(raw, project_root / VERIFICATION_DIRECTORY):
-            return None
-        return (
-            "REPORT_PATH_FROZEN: %s resolves inside the frozen historical delivery of %s; "
-            "write the report outside the project or under a real %s/"
-            % (resolved.as_posix(), project_root.name, VERIFICATION_DIRECTORY)
-        )
-    releases_root = project_resolved / "releases"
-    if not resolved.is_relative_to(releases_root):
-        return None
-    active_entry = cycle_release_entry(cycle)
-    if isinstance(active_entry, dict) and active_entry.get("status") == "ACTIVE":
-        active_path = active_entry.get("path")
-        if active_path:
-            active_dir = (releases_root / str(active_path)).resolve()
-            if resolved.is_relative_to(active_dir):
-                return None
-    label = "the release index"
-    try:
-        index = load_release_index(project_root)
-    except InputError:
-        index = {}
-    for entry in (index or {}).get("cycles") or []:
-        if not isinstance(entry, dict):
+def _deep_active_blind_request_ids(cycle: Cycle) -> set[str]:
+    """Return Deep A/B blind review IDs matching the current freeze & shard plan."""
+    freeze_path = cycle.path / DEEP_FREEZE_REL
+    plan_path = cycle.path / DEEP_PLAN_REL
+    if not freeze_path.is_file() or not plan_path.is_file():
+        return set()
+    freeze_sha = sha256_file(freeze_path)
+    plan_sha = sha256_file(plan_path)
+    active: set[str] = set()
+    for rid, req, rep in review_entries(cycle):
+        if req.get("review_type") != "BLIND_REVIEW" or rep.get("review_type") != "BLIND_REVIEW":
             continue
-        version_dir = (releases_root / str(entry.get("path"))).resolve()
-        if resolved.is_relative_to(version_dir):
-            label = "release version %s" % (entry.get("release_version") or entry.get("path"))
-            break
-    return (
-        "REPORT_PATH_FROZEN: %s is inside frozen release %s; write the report outside it"
-        % (resolved.as_posix(), label)
-    )
+        hashes = _as_dict(req.get("input_hashes"))
+        if (
+            hashes.get("final_text_freeze_sha256") == freeze_sha
+            and hashes.get("shard_plan_sha256") == plan_sha
+        ):
+            active.add(rid)
+    return active
 
 
-def external_verification_path(cycle: Cycle, filename: str) -> Path:
-    """Return the report path used when a frozen release must not be written to."""
-    project_root = cycle.path.parents[1]
-    entry = cycle_release_entry(cycle)
-    tag = (entry or {}).get("release_version") or cycle.path.name
-    return project_root / VERIFICATION_DIRECTORY / str(tag) / filename
-
-
-def verification_report_path(
-    cycle: Cycle, filename: str, requested: Path | None
-) -> tuple[Path | None, bool, str | None]:
-    """Resolve a verification report path, protecting frozen release bytes.
-
-    Returns ``(path, external, problem)``.  For a frozen release the default path
-    moves outside the release tree, and an explicit ``--report`` inside that tree
-    is refused.  Active release versions keep writing ``07-validation`` as before.
-    """
-    frozen = frozen_release_reason(cycle) is not None
-    default = cycle.path / CYCLE_FILES["validation"] / filename
-    if requested is None:
-        if not frozen:
-            return default, False, None
-        candidate = external_verification_path(cycle, filename)
-        problem = report_target_freeze_reason(cycle, candidate)
-        if problem is not None:
-            return (None, frozen, problem)
-        return candidate, frozen, None
-    problem = report_target_freeze_reason(cycle, Path(requested))
-    if problem is not None:
-        return (None, frozen, problem)
-    return Path(requested), frozen, None
-
-
-
-def gate_g4(result: dict, cycle: Cycle, *, store: SchemaStore, allow_degradation: bool = False) -> None:
-    gate_g3(result, cycle, store=store)
-    html_path, historical_html = resolve_html_path(cycle)
-    html_label = sidecar_html_path(cycle, html_path)
-    sidecar_path = cycle.path / CYCLE_FILES["sidecar"]
-    if not html_path.is_file():
-        add_error(result, "G4_HTML_MISSING: %s" % html_label, file=html_label)
-        return
-    if historical_html:
-        add_warning(
-            result,
-            "G4_LEGACY_HTML_LOCATION: %s uses an earlier delivery layout; the page is frozen evidence and was not moved"
-            % html_label,
-        )
-    if not sidecar_path.is_file():
-        add_error(result, "G4_SIDECAR_MISSING", file=CYCLE_FILES["sidecar"])
-        return
-    sidecar, _ = read_json_strict(sidecar_path)
-    if not isinstance(sidecar, dict):
-        add_error(result, "G4_SIDECAR_INVALID: %s must be a JSON object" % CYCLE_FILES["sidecar"], file=CYCLE_FILES["sidecar"])
-        return
-    expected = {
-        "requirements_sha256": cycle.text.get("requirements").sha256 if cycle.text.get("requirements") else None,
-        "architecture_sha256": cycle.text.get("architecture").sha256 if cycle.text.get("architecture") else None,
-        "learning_map_sha256": cycle.text.get("map").sha256 if cycle.text.get("map") else None,
-        "html_sha256": sha256_file(html_path),
-    }
-    if "html_path" in sidecar and sidecar.get("html_path") != html_label:
-        add_error(result, "G4_SIDECAR_BINDING_DIFFERS: html_path", file=CYCLE_FILES["sidecar"], field="html_path")
-    if sidecar.get("review_status") != "G3_PASS":
-        add_error(result, "G4_HTML_NOT_FROM_G3", file=CYCLE_FILES["sidecar"], field="review_status")
-    for key, value in expected.items():
-        if value is not None and sidecar.get(key) != value:
-            add_error(result, "G4_SIDECAR_BINDING_DIFFERS: %s" % key, file=CYCLE_FILES["sidecar"], field=key)
-    render = _read_validation(cycle, "render-verification.json")
-    export = _read_validation(cycle, "export-verification.json")
-    for name, document in (("render", render), ("export", export)):
-        if document is not None and not isinstance(document, dict):
-            add_error(
-                result,
-                "G4_%s_VERIFICATION_INVALID: verification report must be a JSON object" % name.upper(),
-                file="%s/%s-verification.json" % (CYCLE_FILES["validation"], name),
-            )
-            continue
-        if document is None:
-            add_error(result, "G4_%s_VERIFICATION_MISSING" % name.upper(), file="%s/%s-verification.json" % (CYCLE_FILES["validation"], name))
-            continue
-        if not document.get("ok"):
-            add_error(result, "G4_%s_VERIFICATION_FAILED" % name.upper(), file="%s/%s-verification.json" % (CYCLE_FILES["validation"], name))
-        if document.get("html_sha256") != expected["html_sha256"]:
-            stale_code = "G4_RENDER_VERIFICATION_STALE" if name == "render" else "G4_EXPORT_VERIFICATION_STALE"
-            add_error(result, stale_code, file="%s/%s-verification.json" % (CYCLE_FILES["validation"], name))
-    if render is not None:
-        policy = _as_dict(cycle.json.get("policy"))
-        render_file = "%s/render-verification.json" % CYCLE_FILES["validation"]
-        features = _as_dict(render.get("features"))
-        result["data"]["features"] = features
-        missing_keys = [feature for feature in FEATURES if feature not in features]
-        if missing_keys:
-            add_error(
-                result,
-                "G4_FEATURE_SET_INCOMPLETE: %s" % ", ".join(missing_keys),
-                file=render_file,
-                field="features",
-            )
-        not_applicable = [feature for feature in BROWSER_FEATURES if features.get(feature) == "NOT_APPLICABLE"]
-        if not_applicable:
-            add_error(
-                result,
-                "G4_BROWSER_FEATURE_NOT_APPLICABLE: %s" % ", ".join(not_applicable),
-                file=render_file,
-                field="features",
-            )
-        not_executed = [feature for feature in BROWSER_FEATURES if features.get(feature) == "NOT_EXECUTED"]
-        if not_executed:
-            requirement = policy.get("browser_test_requirement")
-            if requirement == "REQUIRED":
-                add_error(
-                    result,
-                    "G4_BROWSER_NOT_EXECUTED: policy requires an executed browser check (%s)" % ", ".join(not_executed),
-                    file=render_file,
-                    field="features",
-                )
-            elif requirement == "MANUAL_ALLOWED":
-                add_warning(
-                    result,
-                    "browser features were not executed and the policy allows manual acceptance: %s" % ", ".join(not_executed),
-                )
-            else:
-                _require_degradation_confirmation(result, cycle, expected["html_sha256"], not_executed, policy, render_file)
-        failing = sorted(
-            key
-            for key, value in features.items()
-            if value not in {"PASS", "NOT_APPLICABLE", "NOT_EXECUTED"}
-        )
-        if failing:
-            if allow_degradation:
-                _require_degradation_confirmation(result, cycle, expected["html_sha256"], failing, policy, render_file)
-                result["data"]["degraded_features"] = failing
-            else:
-                add_error(
-                    result,
-                    "G4_FEATURES_NOT_PASSING: %s" % ", ".join(failing),
-                    file=render_file,
-                    field="features",
-                )
-    if render is not None:
-        _check_browser_evidence(
-            result,
-            cycle,
-            render,
-            _as_dict(render.get("features")),
-            _as_dict(cycle.json.get("policy")),
-            expected["html_sha256"],
-            "%s/render-verification.json" % CYCLE_FILES["validation"],
-        )
-    result["data"]["gate"] = "G4"
-
-
-def _check_browser_evidence(
-    result: dict,
-    cycle: Cycle,
-    render: dict,
-    features: dict,
-    policy: dict,
-    html_sha256: str,
-    render_file: str,
-) -> None:
-    """A render report may not claim browser verification it did not record."""
-    claimed = [feature for feature in BROWSER_FEATURES if features.get(feature) == "PASS"]
-    verified = render.get("browser_verified") is True
-    status = render.get("browser_evidence_status")
-    execution = render.get("execution")
-    binding_ok = False
-    if verified:
-        binding_ok = _browser_binding_is_current(result, cycle, render, html_sha256, render_file, claimed)
-    elif claimed:
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_INCONSISTENT: %s claim PASS while browser_verified is false" % ", ".join(claimed),
-            file=render_file,
-            field="features",
-        )
-    if claimed and status != "APPLIED":
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_INCONSISTENT: browser_evidence_status is %r while %s claim PASS"
-            % (status, ", ".join(claimed)),
-            file=render_file,
-            field="browser_evidence_status",
-        )
-    if claimed and execution != "STATIC_AND_BROWSER":
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_INCONSISTENT: execution is %r while %s claim PASS" % (execution, ", ".join(claimed)),
-            file=render_file,
-            field="execution",
-        )
-    if policy.get("browser_test_requirement") == "REQUIRED" and claimed and not (verified and binding_ok):
-        add_error(
-            result,
-            "G4_BROWSER_NOT_EXECUTED: the policy requires a browser run bound to the current page",
-            file=render_file,
-            field="browser_verified",
-        )
-
-
-def _browser_binding_is_current(
-    result: dict,
-    cycle: Cycle,
-    render: dict,
-    html_sha256: str,
-    render_file: str,
-    claimed: list[str],
-) -> bool:
-    """Re-read the evidence file so a hand-edited report cannot fake a run."""
-    binding = _as_dict(render.get("browser_evidence_file"))
-    path_value = binding.get("path")
-    if not isinstance(path_value, str) or not path_value:
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_MISSING: the render report does not bind a browser evidence file",
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    candidates = [Path(path_value), cycle.path / path_value, Path.cwd() / path_value, SKILL_ROOT / path_value]
-    target = next((candidate for candidate in candidates if candidate.is_file()), None)
-    if target is None:
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_MISSING: %s does not exist" % path_value,
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    if sha256_file(target) != binding.get("sha256") or target.stat().st_size != binding.get("bytes"):
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_FILE_STALE: %s changed after verification" % path_value,
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    try:
-        evidence, _ = read_json_strict(target)
-    except InputError as exc:
-        add_error(result, "G4_BROWSER_EVIDENCE_INVALID: %s" % exc, file=render_file, field="browser_evidence_file")
-        return False
-    if not isinstance(evidence, dict):
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_INVALID: the evidence file must be a JSON object",
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    checked_at = evidence.get("checked_at")
-    checked_at_valid = isinstance(checked_at, str) and bool(checked_at.strip())
-    if checked_at_valid:
-        normalized = checked_at.strip()
-        if normalized.endswith("Z"):
-            normalized = normalized[:-1] + "+00:00"
-        try:
-            datetime.fromisoformat(normalized)
-        except ValueError:
-            checked_at_valid = False
-    if not checked_at_valid:
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_INVALID: checked_at must be an ISO-8601 string",
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    if evidence.get("html_sha256") != html_sha256:
-        add_error(
-            result,
-            "G4_BROWSER_EVIDENCE_STALE: the evidence does not bind the current page",
-            file=render_file,
-            field="browser_evidence_file",
-        )
-        return False
-    evidence_features = _as_dict(evidence.get("features"))
-    for feature in claimed:
-        if evidence_features.get(feature) != "PASS":
-            add_error(
-                result,
-                "G4_BROWSER_EVIDENCE_INCONSISTENT: %s is not recorded as PASS in the evidence file" % feature,
-                file=render_file,
-                field="features",
-            )
-            return False
-    if evidence_features.get("H10") == "PASS":
-        viewports = {str(item) for item in _as_list(evidence.get("viewports"))}
-        missing = [viewport for viewport in REQUIRED_VIEWPORTS if viewport not in viewports]
-        if missing:
-            add_error(
-                result,
-                "G4_BROWSER_EVIDENCE_INCOMPLETE: missing viewports %s" % ", ".join(missing),
-                file=render_file,
-                field="browser_evidence_file",
-            )
-            return False
-    return True
-
-
-def _require_degradation_confirmation(
-    result: dict,
-    cycle: Cycle,
-    html_sha256: str,
-    features: list[str],
-    policy: dict,
-    render_file: str,
-) -> None:
-    """Acceptance of a degraded page needs a recorded, specific user decision."""
-    path = cycle.path / CYCLE_FILES["validation"] / DEGRADATION_FILE
-    listed = ", ".join(features)
-    if not path.is_file():
-        add_error(result, "G4_DEGRADATION_CONFIRMATION_MISSING: %s" % listed, file=render_file, field="features")
-        return
-    try:
-        confirmation, _ = read_json_strict(path)
-    except InputError as exc:
-        add_error(result, "G4_DEGRADATION_NOT_CONFIRMED: %s" % exc, file=render_file, field="features")
-        return
-    if not isinstance(confirmation, dict):
-        add_error(result, "G4_DEGRADATION_NOT_CONFIRMED: confirmation is not a JSON object", file=render_file, field="features")
-        return
-    if confirmation.get("decision") != "ACCEPTED" or confirmation.get("confirmed_by") != "USER":
-        add_error(result, "G4_DEGRADATION_NOT_CONFIRMED: decision must be ACCEPTED by USER", file=render_file, field="decision")
-    if confirmation.get("html_sha256") != html_sha256:
-        add_error(result, "G4_DEGRADATION_STALE: the confirmation does not bind this page", file=render_file, field="html_sha256")
-    confirmed = set(_as_list(confirmation.get("features")))
-    uncovered = [feature for feature in features if feature not in confirmed]
-    if uncovered:
-        add_error(
-            result,
-            "G4_DEGRADATION_NOT_CONFIRMED: %s has no recorded user confirmation" % ", ".join(uncovered),
-            file=render_file,
-            field="features",
-        )
-    allowed = set(_as_list(policy.get("allowed_degradations")))
-    if any(feature in BROWSER_FEATURES for feature in features) and "BROWSER_NOT_EXECUTED" not in allowed:
-        add_error(
-            result,
-            "G4_DEGRADATION_NOT_ALLOWED_BY_POLICY: BROWSER_NOT_EXECUTED is not an allowed degradation",
-            file=render_file,
-            field="features",
-        )
-
-
-def _read_validation(cycle: Cycle, name: str) -> dict | None:
-    path = cycle.path / CYCLE_FILES["validation"] / name
-    if not path.is_file():
-        return None
-    value, _ = read_json_strict(path)
-    return value
+# Re-export HTML delivery layout resolution and G4 gate from roadmap_web_gate
+from roadmap_web_gate import (  # noqa: E402, F401
+    DEFAULT_EXPORT_REPORT, DEFAULT_RENDER_REPORT, DELIVERY_LAYOUTS,
+    DELIVERY_LAYOUT_CYCLE, DELIVERY_LAYOUT_PROJECT_ROOT, DELIVERY_LAYOUT_RELEASE_ROOT,
+    VERIFICATION_DIRECTORY, _browser_binding_is_current, _check_browser_evidence,
+    _directory_is_real, _lands_inside, _normal_path, _read_validation,
+    _require_degradation_confirmation, case_name, cycle_release_entry,
+    deliverable_html_name, deliverable_html_path, delivery_layout,
+    external_verification_path, formal_html_path, frozen_release_reason,
+    gate_g4, load_sidecar, project_release_layout, release_root,
+    report_target_freeze_reason, report_target_owner, resolve_html_path,
+    sidecar_html_path, verification_report_path,
+)

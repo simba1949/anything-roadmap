@@ -1,6 +1,6 @@
 # 研究、证据与 Claim 合同
 
-版本：P2-B-1，待 B 确认。字段权威为 [Schema 清单与跨文件规则](03-data-contracts-and-file-protocols.md)，本文件说明事实责任和阶段语义。
+版本：ACTIVE（正式基线）。字段权威为 [Schema 清单与跨文件规则](03-data-contracts-and-file-protocols.md)，本文件说明事实责任和阶段语义。
 
 ## 1. 候选到最终断言
 

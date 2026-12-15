@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared" / "runtime"))
 
@@ -49,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--gate", choices=GATES)
     mode.add_argument("--plan-reuse", action="store_true", help="inspect approvals and plan stage execution without changing the cycle")
+    mode.add_argument("--preflight", action="store_true", help="evaluate G1-G4 readiness in one read-only pass and report the next required step")
     parser.add_argument("--strategy", choices=STRATEGIES)
     parser.add_argument("--rerun", action="append", choices=CHOICES, help="stage or role to run again; repeat for multiple targets")
     parser.add_argument("--directive", help="user instruction or its reference, for the task record")
@@ -74,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
             return plan_reuse(args)
         if any(reuse_args):
             raise InputError("STAGE_REUSE_FLAGS_REQUIRE_PLAN_REUSE")
+        if args.preflight:
+            return run_preflight(args)
         result = new_result("GATE_PASSED")
         store = SchemaStore()
         cycle = load_cycle(cycle_argument(args))
@@ -90,13 +94,70 @@ def main(argv: list[str] | None = None) -> int:
         elif args.gate == "G3":
             gate_g3(result, cycle, store=store, request_id=args.request_id)
         elif args.gate == "G4":
-            gate_g4(result, cycle, store=store, allow_degradation=args.allow_degradation)
+            gate_g4(
+                result,
+                cycle,
+                store=store,
+                request_id=args.request_id,
+                allow_degradation=args.allow_degradation,
+            )
         result["data"].setdefault("gate", args.gate)
         return finish(result, output=args.output, code=None if result["ok"] else "GATE_FAILED")
     except MALFORMED_INPUT_EXCEPTIONS as error:
         return fail_malformed(error, output=args.output)
     except RoadmapError as error:
         return fail_fast(error)
+
+
+def run_preflight(args: argparse.Namespace) -> int:
+    """Run G1..G4 read-only probes in sequence and summarize cycle readiness."""
+    result = new_result("PREFLIGHT_COMPLETE")
+    store = SchemaStore()
+    cycle = load_cycle(cycle_argument(args))
+    transitions = Transitions()
+    bind_input(result, "workflow-transitions", transitions.path)
+    runners = (
+        ("G1", lambda p: gate_g1(p, cycle, store=store)),
+        ("G2-R1", lambda p: gate_g2_r1(p, cycle, store=store)),
+        ("G2-R2", lambda p: gate_g2_r2(p, cycle, store=store, transitions=transitions)),
+        ("G2", lambda p: gate_g2(p, cycle, store=store, transitions=transitions)),
+        ("G3", lambda p: gate_g3(p, cycle, store=store, request_id=args.request_id)),
+        ("G4", lambda p: gate_g4(p, cycle, store=store, request_id=args.request_id, allow_degradation=args.allow_degradation)),
+    )
+    gates_summary: dict[str, dict] = {}
+    first_failing: str | None = None
+    for name, fn in runners:
+        probe = new_result("GATE_PROBE")
+        fn(probe)
+        passed = bool(probe["ok"] and not probe["errors"])
+        gates_summary[name] = {
+            "ok": passed,
+            "error_count": len(probe["errors"]),
+            "warning_count": len(probe["warnings"]),
+            "sample_errors": [e.get("condition") for e in probe["errors"][:5]],
+        }
+        if not passed and first_failing is None:
+            first_failing = name
+    workflow_raw = cycle.json.get("workflow")
+    workflow: dict[str, Any] = workflow_raw if isinstance(workflow_raw, dict) else {}
+    policy_raw = cycle.json.get("policy")
+    policy: dict[str, Any] = policy_raw if isinstance(policy_raw, dict) else {}
+    result["data"].update(
+        {
+            "current_state": workflow.get("current_state"),
+            "scope_tier": policy.get("scope_tier"),
+            "review_profile": policy.get("review_profile"),
+            "gates": gates_summary,
+            "first_failing_gate": first_failing,
+            "all_passed": first_failing is None,
+            "next_action": (
+                "All gates G1-G4 passed; ready to finalize release."
+                if first_failing is None
+                else f"Resolve {first_failing} errors before advancing."
+            ),
+        }
+    )
+    return finish(result, output=args.output)
 
 
 def plan_reuse(args: argparse.Namespace) -> int:

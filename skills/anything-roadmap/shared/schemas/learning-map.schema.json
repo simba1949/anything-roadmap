@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:anything-roadmap:schema:learning-map:1.0",
   "title": "learning-map",
-  "$comment": "P2-B-1 proposed contract; checkpoint B approval is required before production use.",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -135,6 +135,34 @@
           },
           "claim_ids": {
             "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/ids"
+          },
+          "selection_rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "diagnostic_check": {
+            "type": "string",
+            "minLength": 1
+          },
+          "practice_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/practice_task"
+            },
+            "minItems": 0
+          },
+          "transfer_task": {
+            "type": "string",
+            "minLength": 1
+          },
+          "review_checkpoints": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
           }
         },
         "required": [

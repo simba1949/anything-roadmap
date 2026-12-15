@@ -11,7 +11,6 @@ that checkpoint B approved (P2-B-1).
 
 from __future__ import annotations
 
-import datetime as _dt
 import errno
 import hashlib
 import json
@@ -96,10 +95,13 @@ ARTIFACT_TYPES = (
 )
 FINAL_STATES = ("COMPLETED", "COMPLETED_WITH_DEGRADATION", "CANCELLED")
 REVIEW_PROFILE_BY_TIER = {
-    "Lite": ("LITE_SINGLE_REVIEW",),
-    "Standard": ("STANDARD_DUAL_REVIEW",),
+    "Lite": ("LITE_SINGLE_REVIEW", "STANDARD_DUAL_REVIEW", "DEEP_SHARDED_DUAL_REVIEW"),
+    "Standard": ("STANDARD_DUAL_REVIEW", "DEEP_SHARDED_DUAL_REVIEW"),
     "Deep": ("DEEP_SHARDED_DUAL_REVIEW",),
 }
+FEATURES = ("H01", "H02", "H03", "H04", "H05", "H06", "H07", "H08", "H09", "H10", "H11")
+STATIC_FEATURES = ("H01", "H02", "H03", "H04", "H05", "H08", "H09", "H11")
+BROWSER_FEATURES = ("H06", "H07", "H10")
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -175,6 +177,20 @@ def transaction_id(*parts: str) -> str:
         return uuid.uuid4().hex
     seed = "anything-roadmap|" + "|".join(str(part) for part in parts)
     return uuid.uuid5(uuid.NAMESPACE_URL, seed).hex
+
+
+def valid_checked_at(value: object) -> bool:
+    """Return True if ``value`` is a non-empty ISO-8601 timestamp string."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        datetime.fromisoformat(normalized)
+    except ValueError:
+        return False
+    return True
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -353,7 +369,7 @@ def atomic_write_json(path: Path, value: Any) -> None:
 # --------------------------------------------------------------------------
 
 
-def is_safe_relpath(value: str) -> bool:
+def is_safe_relpath(value: object) -> bool:
     if not isinstance(value, str) or not value:
         return False
     if value.startswith("/") or "\\" in value or ":" in value:
@@ -457,6 +473,9 @@ class Transitions:
                 self.cross_cycle.setdefault(source, []).append(target)
         self.guards: dict[str, str] = dict(raw.get("guards", {}))
         self.dynamic_resume = set(raw.get("dynamic_resume_states", []))
+        self.invalidations_map: dict[str, list[str]] = {
+            key: list(value) for key, value in (raw.get("invalidations") or {}).items()
+        }
         self.proposed_additions = list(raw.get("proposed_additions", []))
         for addition in self.proposed_additions:
             source, target = addition["from_state"], addition["to_state"]
@@ -465,6 +484,8 @@ class Transitions:
                 self.cycle[source].append(target)
             if "guard" in addition:
                 self.guards[_edge_key(source, target)] = addition["guard"]
+            if "invalidate" in addition:
+                self.invalidations_map[_edge_key(source, target)] = list(addition["invalidate"])
 
     def allowed(self, state: str) -> list[str]:
         return list(self.cycle.get(state, []))
@@ -476,10 +497,7 @@ class Transitions:
         return self.guards.get(_edge_key(source, target))
 
     def invalidations(self, source: str, target: str) -> list[str]:
-        for addition in self.proposed_additions:
-            if addition["from_state"] == source and addition["to_state"] == target:
-                return list(addition.get("invalidate", []))
-        return []
+        return list(self.invalidations_map.get(_edge_key(source, target), []))
 
     def requires_feedback_record(self, source: str, target: str) -> bool:
         return self.guard(source, target) == "ARCHITECTURE_FEEDBACK_RECORDED"
@@ -708,6 +726,9 @@ def iter_error_messages(result: dict) -> Iterable[str]:
 # recovery (S0-S10/X).
 # --------------------------------------------------------------------------
 
+msvcrt: Any
+fcntl: Any
+
 try:  # pragma: no cover - platform specific
     import msvcrt
 
@@ -895,12 +916,15 @@ def _reject_exact_constant(value: str) -> Any:
 
 def loads_exact(text: str) -> Any:
     """Parse JSON keeping every number exact (ints stay ints, decimals -> Decimal)."""
+    if isinstance(text, str) and text.startswith("\ufeff"):
+        raise DeepContractError("CONTRACT_INVALID", "machine JSON must not start with a UTF-8 BOM")
     try:
         return json.loads(
             text,
             parse_float=Decimal,
             parse_int=int,
             parse_constant=_reject_exact_constant,
+            object_pairs_hook=_object_no_duplicates,
         )
     except DeepContractError:
         raise
@@ -909,7 +933,14 @@ def loads_exact(text: str) -> Any:
 
 
 def load_json_exact(path: Any) -> Any:
-    return loads_exact(Path(path).read_text(encoding="utf-8"))
+    raw = Path(path).read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise DeepContractError("CONTRACT_INVALID", "machine JSON must not start with a UTF-8 BOM: %s" % path)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise DeepContractError("CONTRACT_INVALID", "JSON UTF-8 解码失败: %s" % exc) from exc
+    return loads_exact(text)
 
 
 def fraction(value: Any) -> Fraction:
@@ -1702,9 +1733,16 @@ def _read_binding_json(path: Path) -> Any:
         data = path.read_bytes()
     except OSError as exc:
         raise DeepContractError("DEEP_CURRENT_BINDING_FAILED", "cannot read %s: %s" % (path.name, exc)) from exc
+    if data.startswith(b"\xef\xbb\xbf"):
+        raise DeepContractError("DEEP_CURRENT_BINDING_FAILED", "%s must not start with a UTF-8 BOM" % path.name)
     try:
-        return json.loads(data.decode("utf-8"), parse_float=Decimal)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return json.loads(
+            data.decode("utf-8"),
+            parse_float=Decimal,
+            parse_constant=_reject_exact_constant,
+            object_pairs_hook=_object_no_duplicates,
+        )
+    except (UnicodeDecodeError, ValueError, DeepContractError) as exc:
         raise DeepContractError("DEEP_CURRENT_BINDING_FAILED", "%s is not valid JSON: %s" % (path.name, exc)) from exc
 
 
@@ -2158,6 +2196,7 @@ def classify_binding(cycle_path: Path) -> dict[str, Any]:
     }
     if journal_path.is_file():
         journal = load_journal(cycle_path)
+        assert journal is not None
         state["journal"] = journal
         state["stage"] = journal["stage"]
         presence = _binding_presence(cycle_path, journal)
@@ -3035,7 +3074,6 @@ def inspect_acceptance_state(cycle_path: Path, request_id: str | None = None) ->
 
     if request_id is not None:
         acc_path = cycle_path / "05-review" / request_id / "acceptance.json"
-        req_path = cycle_path / "05-review" / request_id / "review-request.json"
         rep_path = cycle_path / "05-review" / request_id / "review-report.json"
         if not acc_path.is_file():
             info["ok"] = False

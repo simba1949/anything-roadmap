@@ -4,58 +4,261 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const [htmlPath, chromePath, outputDir] = process.argv.slice(2);
-if (!htmlPath || !chromePath || !outputDir || typeof WebSocket !== "function") {
-  console.error("Node.js 22+: node check_navigation.mjs <formal.html> <chrome executable> <evidence directory>");
-  process.exit(2);
+// Chromium's Windows device-auth probe can count as a failed sign-in.
+// Use the Chromium test harness workaround for crbug.com/541310282.
+export const WINDOWS_CHROMIUM_LOCKOUT_FEATURES = Object.freeze([
+  "AutofillAiWalletPrivatePasses",
+  "AutofillAmbientAutofill",
+]);
+export const WINDOWS_CHROMIUM_LOCKOUT_ARG =
+  "--disable-features=" + WINDOWS_CHROMIUM_LOCKOUT_FEATURES.join(",");
+
+const DISABLE_FEATURES_PREFIX = "--disable-features=";
+
+// Merge every --disable-features switch into one Windows-only switch. Existing
+// features are preserved in first-seen order; the lockout workaround is appended
+// once. Non-Windows launches keep their arguments unchanged.
+export function buildChromiumLaunchArgs(baseArgs, { platform = process.platform } = {}) {
+  if (!Array.isArray(baseArgs)) throw new TypeError("baseArgs must be an array");
+  const args = [...baseArgs];
+  if (platform !== "win32") return args;
+  const features = [];
+  const seen = new Set();
+  let insertAt = -1;
+  const retained = [];
+  for (const arg of args) {
+    if (typeof arg === "string" && arg.startsWith(DISABLE_FEATURES_PREFIX)) {
+      if (insertAt < 0) insertAt = retained.length;
+      for (const item of arg.slice(DISABLE_FEATURES_PREFIX.length).split(",")) {
+        const feature = item.trim();
+        if (feature && !seen.has(feature)) {
+          seen.add(feature);
+          features.push(feature);
+        }
+      }
+      continue;
+    }
+    retained.push(arg);
+  }
+  for (const feature of WINDOWS_CHROMIUM_LOCKOUT_FEATURES) {
+    if (!seen.has(feature)) {
+      seen.add(feature);
+      features.push(feature);
+    }
+  }
+  if (insertAt < 0) insertAt = 0;
+  retained.splice(insertAt, 0, DISABLE_FEATURES_PREFIX + features.join(","));
+  return retained;
 }
 
-const html = await realpath(htmlPath);
-const sha256 = data => createHash("sha256").update(data).digest("hex");
-const sourceBytes = await readFile(path.join(path.dirname(html), "04-learning-map/learning-map.md"));
-const htmlHash = sha256(await readFile(html));
-const page = pathToFileURL(html).href;
-await mkdir(outputDir, { recursive: true });
-const evidenceRoot = await realpath(outputDir);
-const profile = await mkdtemp(path.join(evidenceRoot, "navigation-chrome-"));
-const chromeArgs = [
-  "--no-sandbox", "--no-first-run", "--no-default-browser-check",
-  "--disable-extensions", "--disable-background-networking",
-  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-  "--user-data-dir=" + profile, "about:blank",
-];
-if (!path.basename(chromePath).toLowerCase().includes("headless")) {
-  chromeArgs.unshift("--headless=new", "--disable-gpu");
+export function parseCliArgs(rawArgs) {
+  const positional = [];
+  let sourceOverride = null;
+  let requireCharter = false;
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i];
+    if (arg === "--source") {
+      const next = rawArgs[i + 1];
+      if (i + 1 >= rawArgs.length || !next || !next.trim() || next.startsWith("--")) {
+        return { error: "Invalid --source: expected a non-empty file path after --source" };
+      }
+      sourceOverride = next;
+      i += 1;
+    } else if (arg.startsWith("--source=")) {
+      const value = arg.slice("--source=".length);
+      if (!value.trim()) {
+        return { error: "Invalid --source: expected a non-empty file path after --source=" };
+      }
+      sourceOverride = value;
+    } else if (arg === "--require-charter") {
+      requireCharter = true;
+    } else if (arg.startsWith("--")) {
+      return { error: "Unknown option: " + arg };
+    } else {
+      positional.push(arg);
+    }
+  }
+  const [htmlPath, chromePath, outputDir] = positional;
+  if (positional.length !== 3 || !htmlPath || !chromePath || !outputDir || typeof WebSocket !== "function") {
+    return {
+      error:
+        "Node.js 22+: node check_navigation.mjs <formal.html> <chrome executable> <evidence directory> [--source <learning-map.md>] [--require-charter]",
+    };
+  }
+  return { htmlPath, chromePath, outputDir, sourceOverride, requireCharter };
 }
-const chrome = spawn(chromePath, chromeArgs, { stdio: "ignore", windowsHide: true });
-let launchError;
-chrome.on("error", error => { launchError = error; });
-const browserExited = new Promise(resolve => chrome.once("exit", resolve));
 
-async function until(probe, label) {
-  const deadline = Date.now() + 6000;
-  do {
-    if (launchError) throw launchError;
-    const result = await probe();
-    if (result) return result;
-    await delay(50);
-  } while (Date.now() < deadline);
-  throw new Error("Timeout: " + label);
+// Fence syntax mirrors roadmap_document.py: FENCE_RE = ^( {0,3})(`{3,}|~{3,})(.*)$
+const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const NODE_FENCE_INFO = "roadmap-node";
+
+// roadmap_document.py skips a leading JSON front matter block delimited by "---" lines.
+function firstBodyLineIndex(lines) {
+  if (lines.length === 0 || lines[0].trim() !== "---") return 0;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index].trim() === "---") return index + 1;
+  }
+  return 0;
 }
 
-let socket;
-let closeBrowser;
-const report = {
-  html_sha256: htmlHash,
-  source_sha256: sha256(sourceBytes),
-  checked_at: new Date().toISOString(),
-  viewports: [],
-  remoteRequests: [],
-  runtimeErrors: [],
-};
-try {
+export function parseCharterExpectations(markdownText) {
+  const expectations = Object.create(null);
+  const lines = String(markdownText || "").split(/\r\n|\r|\n/);
+  const hasValue = value => {
+    if (typeof value === "string") return value.trim().length > 0;
+    if (Array.isArray(value)) return value.length > 0;
+    return Boolean(value);
+  };
+  // Track every fence so code examples nested inside an outer fence are never read
+  // as formal node metadata blocks.
+  let fence = null;
+  for (let index = firstBodyLineIndex(lines); index < lines.length; index += 1) {
+    const line = lines[index];
+    const match = FENCE_RE.exec(line);
+    if (fence === null) {
+      if (match) {
+        fence = { char: match[2][0], len: match[2].length, info: match[3].trim(), body: [] };
+      }
+      continue;
+    }
+    // A fence closes only on the same character, at >= the opening length, with nothing
+    // but whitespace after it, so "```" cannot close a "````" block.
+    if (match && match[2][0] === fence.char && match[2].length >= fence.len && !match[3].trim()) {
+      if (fence.info === NODE_FENCE_INFO) {
+        try {
+          const node = JSON.parse(fence.body.join("\n"));
+          if (node && typeof node === "object" && node.id) {
+            const id = String(node.id);
+            expectations[id] = {
+              expectPre: hasValue(node.selection_rationale) || hasValue(node.diagnostic_check),
+              expectPost: hasValue(node.practice_tasks) || hasValue(node.transfer_task) || hasValue(node.review_checkpoints),
+            };
+          }
+        } catch {
+          // Malformed roadmap-node JSON is reported by Python map validators.
+        }
+      }
+      fence = null;
+      continue;
+    }
+    fence.body.push(line);
+  }
+  return expectations;
+}
+
+export function evaluateCharterPanels(
+  nodeId,
+  sourceExpectations = {},
+  requireCharter = false,
+  doc = document,
+  nodeFollowingBit = Node.DOCUMENT_POSITION_FOLLOWING,
+) {
+  const errors = [];
+  const checkedIds = new Set();
+  if (nodeId) checkedIds.add(String(nodeId));
+  for (const [id, exp] of Object.entries(sourceExpectations || {})) {
+    if (exp && (exp.expectPre || exp.expectPost)) checkedIds.add(id);
+  }
+  for (const el of doc.querySelectorAll("main article.node[data-node-id]")) {
+    if (el.dataset?.charterPre === "true" || el.dataset?.charterPost === "true") {
+      checkedIds.add(el.dataset.nodeId);
+    }
+  }
+  for (const id of checkedIds) {
+    const article = doc.getElementById("node-" + id);
+    if (!article) {
+      errors.push("Missing article for node " + id);
+      continue;
+    }
+    const body = article.querySelector(".node-body");
+    if (!body) {
+      errors.push("Missing .node-body for node " + id);
+      continue;
+    }
+    const srcExp = (sourceExpectations && sourceExpectations[id]) || { expectPre: false, expectPost: false };
+    const forceThisNode = Boolean(requireCharter) && id === String(nodeId);
+    const expectPre = forceThisNode || Boolean(srcExp.expectPre) || article.dataset?.charterPre === "true";
+    const expectPost = forceThisNode || Boolean(srcExp.expectPost) || article.dataset?.charterPost === "true";
+    const pre = article.querySelector(".charter-pre-panel");
+    const post = article.querySelector(".charter-post-panel");
+    if (expectPre && !pre) {
+      errors.push("Missing .charter-pre-panel for node " + id);
+    }
+    if (expectPost && !post) {
+      errors.push("Missing .charter-post-panel for node " + id);
+    }
+    if (pre && !(pre.compareDocumentPosition(body) & nodeFollowingBit)) {
+      errors.push(".charter-pre-panel must precede .node-body for node " + id);
+    }
+    if (post && !(body.compareDocumentPosition(post) & nodeFollowingBit)) {
+      errors.push(".charter-post-panel must follow .node-body for node " + id);
+    }
+    if (pre && post && !(pre.compareDocumentPosition(post) & nodeFollowingBit)) {
+      errors.push(".charter-pre-panel must precede .charter-post-panel for node " + id);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export async function runNavigationCheck(rawArgs) {
+  const parsed = parseCliArgs(rawArgs);
+  if (parsed.error) {
+    console.error(parsed.error);
+    process.exitCode = 2;
+    return 2;
+  }
+  const { htmlPath, chromePath, outputDir, sourceOverride, requireCharter } = parsed;
+
+  const html = await realpath(htmlPath);
+  const sha256 = data => createHash("sha256").update(data).digest("hex");
+  const sourcePath = sourceOverride !== null
+    ? await realpath(sourceOverride)
+    : path.join(path.dirname(html), "04-learning-map/learning-map.md");
+  const sourceBytes = await readFile(sourcePath);
+  const sourceExpectations = parseCharterExpectations(sourceBytes.toString("utf8"));
+  const htmlHash = sha256(await readFile(html));
+  const page = pathToFileURL(html).href;
+  await mkdir(outputDir, { recursive: true });
+  const evidenceRoot = await realpath(outputDir);
+  const profile = await mkdtemp(path.join(evidenceRoot, "navigation-chrome-"));
+  const chromeArgs = buildChromiumLaunchArgs([
+    "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+    "--disable-extensions", "--disable-background-networking",
+    "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
+    "--user-data-dir=" + profile, "about:blank",
+  ], { platform: process.platform });
+  if (!path.basename(chromePath).toLowerCase().includes("headless")) {
+    chromeArgs.unshift("--headless=new", "--disable-gpu");
+  }
+  const chrome = spawn(chromePath, chromeArgs, { stdio: "ignore", windowsHide: true });
+  let launchError;
+  chrome.on("error", error => { launchError = error; });
+  const browserExited = new Promise(resolve => chrome.once("exit", resolve));
+
+  async function until(probe, label) {
+    const deadline = Date.now() + 6000;
+    do {
+      if (launchError) throw launchError;
+      const result = await probe();
+      if (result) return result;
+      await delay(50);
+    } while (Date.now() < deadline);
+    throw new Error("Timeout: " + label);
+  }
+
+  let socket;
+  let closeBrowser;
+  const report = {
+    html_sha256: htmlHash,
+    source_sha256: sha256(sourceBytes),
+    checked_at: new Date().toISOString(),
+    viewports: [],
+    remoteRequests: [],
+    runtimeErrors: [],
+  };
+  try {
   const port = await until(async () => {
     try {
       return (await readFile(path.join(profile, "DevToolsActivePort"), "utf8")).match(/^\d+/)?.[0];
@@ -300,7 +503,13 @@ try {
       assert.equal(result.roster.topology, true, "Learning path violates prerequisites");
       const drawerNeeded = study.drawer;
       const clickSidebar = async hash => {
-        if (drawerNeeded) await click("#drawer-open", touch);
+        if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
         await click("#sidebar-links a[href='" + hash + "']", touch);
       };
       try {
@@ -348,7 +557,13 @@ try {
         result.panel_switching = "FAIL";
         result.panel_error = error.message;
       }
-      if (drawerNeeded) await click("#drawer-open", touch);
+      if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
       const directory = await read(() => {
         const rows = [...document.querySelectorAll(".module-nav-toggle")];
         const longest = rows.reduce((longest, row, index) => {
@@ -386,10 +601,17 @@ try {
         result.before = await measure();
         await click(selector, touch);
         const moduleState = await snapshot();
+        assertViewport(moduleState, width, height);
         assertPanel(moduleState, "nodes");
         assert.deepEqual(moduleState.activeNodes, [result.before.hash.slice(1)]);
         assert.equal(moduleState.currentViews.length, 0);
-        if (drawerNeeded) await click("#drawer-open", touch);
+        if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
         result.after = await measure();
         const { before, after } = result;
         assert.equal((await snapshot()).hash, before.hash);
@@ -405,28 +627,68 @@ try {
         assert.ok(Math.abs((after.label.width - before.label.width) - (after.width - before.width)) <= 1, "Title column collapsed");
         await screenshot("module");
         const firstChild = await read(anchor => {
-          const link = document.querySelector("#nav-children-" + anchor + " a[data-nav-target]");
+          const link = document.querySelector("#" + CSS.escape("nav-children-" + anchor) + " a[data-nav-target]");
           return link ? { hash: link.hash, target: link.getAttribute("data-nav-target") } : null;
         }, before.hash.slice(1));
         if (firstChild) {
-          const childSelector = "#nav-children-" + before.hash.slice(1) + " a[data-nav-target='" + firstChild.target + "']";
+          const childSelector = "[id=" + JSON.stringify("nav-children-" + before.hash.slice(1)) + "] a[data-nav-target=" + JSON.stringify(firstChild.target) + "]";
           await click(childSelector, touch);
           const childState = await snapshot();
+          assertViewport(childState, width, height);
           assertPanel(childState, "nodes");
           assert.deepEqual(childState.activeNodes, [firstChild.hash.slice(1)]);
           assert.equal(childState.hash, firstChild.hash);
           assert.equal(childState.currentViews.length, 0);
-          if (drawerNeeded) await click("#drawer-open", touch);
+          const nestedChild = await read(anchor => {
+            const topicToggle = document.querySelector("#" + CSS.escape("node-" + anchor));
+            if (topicToggle?.dataset.nodeType !== "topic") return null;
+            const nestedLink = document.querySelector("#" + CSS.escape("nav-children-node-" + anchor) + " a[data-nav-target]");
+            const toggleEl = document.querySelector("a.topic-nav-toggle[data-node-id=" + JSON.stringify(anchor) + "]");
+            return nestedLink && toggleEl ? {
+              topicExpanded: toggleEl.getAttribute("aria-expanded"),
+              hash: nestedLink.hash,
+              target: nestedLink.getAttribute("data-nav-target"),
+            } : null;
+          }, firstChild.target);
+          if (nestedChild) {
+            assert.equal(nestedChild.topicExpanded, "true", "Topic toggle did not expand on 3-level navigation");
+            if (drawerNeeded) await click("#drawer-open", touch);
+            const nestedSelector = "[id=" + JSON.stringify("nav-children-node-" + firstChild.target) + "] a[data-nav-target=" + JSON.stringify(nestedChild.target) + "]";
+            await click(nestedSelector, touch);
+            const nestedState = await snapshot();
+            assertViewport(nestedState, width, height);
+            assertPanel(nestedState, "nodes");
+            assert.deepEqual(nestedState.activeNodes, [nestedChild.hash.slice(1)]);
+            assert.equal(nestedState.hash, nestedChild.hash);
+          }
+          if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
           await click(selector, touch);
           const backToModule = await snapshot();
+          assertViewport(backToModule, width, height);
           assertPanel(backToModule, "nodes");
           assert.deepEqual(backToModule.activeNodes, [before.hash.slice(1)]);
           assert.equal(backToModule.hash, before.hash);
-          if (drawerNeeded) await click("#drawer-open", touch);
+          if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
         }
         await click(selector, touch);
         assert.equal((await measure()).expanded, "false");
         if (drawerNeeded && await read(() => Boolean(document.querySelector("#directory-dialog")?.open))) {
+          assert.equal(await read(() => {
+            const dialog = document.querySelector("#directory-dialog");
+            return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+          }), true, "Directory dialog has horizontal overflow");
           await click("#drawer-close", touch);
         }
         await clickSidebar("#learning-path");
@@ -443,7 +705,13 @@ try {
         assert.deepEqual(backToDomain.currentViews, ["#domain-map"]);
         assert.deepEqual(backToDomain.currentNodes, []);
         assert.deepEqual(backToDomain.expandedModules, []);
-        if (drawerNeeded) await click("#drawer-open", touch);
+        if (drawerNeeded) {
+        await click("#drawer-open", touch);
+        assert.equal(await read(() => {
+          const dialog = document.querySelector("#directory-dialog");
+          return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+        }), true, "Directory dialog has horizontal overflow");
+      }
         await click(selector, touch);
         const reopenModule = await snapshot();
         assertPanel(reopenModule, "nodes");
@@ -469,30 +737,84 @@ try {
       });
       assert.ok(nodeId, "No approved node is available for interaction");
 
-      await read(() => document.querySelector("#search-input").focus());
-      await until(() => read(() => document.activeElement.id === "search-input"), "search focus");
+      await read(() => {
+        if (document.activeElement?.id === "search-input") {
+          document.activeElement.blur();
+        }
+      });
+      await key("k", "KeyK", 75, 2);
+      await until(() => read(() => document.activeElement.id === "search-input"), "search focus via Ctrl+K");
       await send("Input.insertText", { text: nodeId });
+      await click("#location", touch);
+      await delay(160);
+      const hiddenAfterPendingOutsideClick = await read(() => Boolean(document.querySelector("#search-results")?.hidden));
+      assert.equal(hiddenAfterPendingOutsideClick, true, "H06 pending debounce timer reopened search results after outside click");
+
+      await click("#search-input", touch);
       await until(() => read(nodeId => {
         const results = document.querySelector("#search-results");
         return results && !results.hidden &&
-          Boolean(results.querySelector("a[data-jump-node-id='" + nodeId + "']"));
+          Boolean(results.querySelector("a[data-jump-node-id=" + JSON.stringify(nodeId) + "]"));
+      }, nodeId), "search result reopen on refocus");
+      await click("#location", touch);
+      await until(() => read(() => Boolean(document.querySelector("#search-results")?.hidden)), "search close on expanded outside click");
+      const hiddenAfterExpandedOutsideClick = await read(() => Boolean(document.querySelector("#search-results")?.hidden));
+
+      await click("#search-input", touch);
+      await until(() => read(nodeId => {
+        const results = document.querySelector("#search-results");
+        return results && !results.hidden &&
+          Boolean(results.querySelector("a[data-jump-node-id=" + JSON.stringify(nodeId) + "]"));
       }, nodeId), "search result");
-      result.search = await read(() => ({
+      const searchSnapshot = await read(() => ({
         query: document.querySelector("#search-input").value,
         count: document.querySelector("#search-count").textContent,
         visible: !document.querySelector("#search-results").hidden,
+        markCount: document.querySelectorAll("#search-results mark").length,
       }));
-      await click("#search-results a[data-jump-node-id='" + nodeId + "']", touch);
+      result.search = {
+        ...searchSnapshot,
+        pendingOutsideClickHidden: hiddenAfterPendingOutsideClick,
+        expandedOutsideClickHidden: hiddenAfterExpandedOutsideClick,
+        refocusReopened: searchSnapshot.visible,
+      };
+      assert.ok(result.search.markCount >= 1, "H06 search results must render <mark> highlights");
+      await key("ArrowDown", "ArrowDown", 40);
+      await until(() => read(() =>
+        document.querySelector("#search-results a[aria-selected='true']") !== null
+      ), "search ArrowDown selection");
+      await key("ArrowUp", "ArrowUp", 38);
+      await until(() => read(() =>
+        document.querySelector("#search-results a[aria-selected='true']") !== null
+      ), "search ArrowUp selection");
+      await key("ArrowDown", "ArrowDown", 40);
+      await until(() => read(() =>
+        document.querySelector("#search-results a[aria-selected='true']")?.id === "search-opt-0"
+      ), "search ArrowDown wrap selection");
+      await key("Enter", "Enter", 13);
+      await until(() => read(nodeId => {
+        const results = document.querySelector("#search-results");
+        return results && results.hidden && location.hash === "#node-" + nodeId;
+      }, nodeId), "search Enter jump");
       result.searchState = await snapshot();
+      assertViewport(result.searchState, width, height);
       assertPanel(result.searchState, "nodes");
       assert.deepEqual(result.searchState.activeNodes, ["node-" + nodeId]);
       assert.equal(result.searchState.hash, "#node-" + nodeId);
+      const charterCheck = await read(evaluateCharterPanels, nodeId, sourceExpectations, requireCharter);
+      result.charterCheck = charterCheck;
+      assert.equal(charterCheck.ok, true, charterCheck.errors.join("; ") || "Pre-diagnosis charter panel must precede .node-body and post-charter panel must follow it");
       await screenshot("search-result");
 
-      const detailSelector = "#node-" + nodeId + " .node-detail";
+      const detailSelector = "[id=" + JSON.stringify("node-" + nodeId) + "] .node-detail";
       await click(detailSelector, touch);
       await until(() => read(() => document.querySelector("#node-dialog").open &&
         document.activeElement.id === "node-dialog-close"), "detail dialog");
+      assertViewport(await snapshot(), width, height);
+      assert.equal(await read(() => {
+        const dialog = document.querySelector("#node-dialog");
+        return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+      }), true, "Node detail dialog has horizontal overflow");
       await screenshot("detail");
       await key("Escape", "Escape", 27);
       await until(() => read(detailSelector => !document.querySelector("#node-dialog").open &&
@@ -500,6 +822,11 @@ try {
 
       await click("#export-open", touch);
       await until(() => read(() => document.querySelector("#export-dialog").open), "export dialog");
+      assertViewport(await snapshot(), width, height);
+      assert.equal(await read(() => {
+        const dialog = document.querySelector("#export-dialog");
+        return !dialog || dialog.scrollWidth <= dialog.clientWidth + 1;
+      }), true, "Export dialog has horizontal overflow");
       const expectedName = await read(() => document.querySelector("#export-filename").textContent);
       const exported = await download("#export-markdown", expectedName, touch);
       assert.deepEqual(exported.bytes, sourceBytes, "H11 browser download differs from approved Markdown");
@@ -514,10 +841,14 @@ try {
         document.activeElement.id === "export-open"), "export focus restore");
 
       await delay(150);
-      await read(() => document.querySelector("#search-input").focus());
-      await until(() => read(() => document.activeElement.id === "search-input"), "search focus after export");
-      await read(() => document.querySelector("#search-input").dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      await read(() => {
+        if (document.activeElement?.id === "search-input") {
+          document.activeElement.blur();
+        }
+      });
+      await key("k", "KeyK", 75, 2);
+      await until(() => read(() => document.activeElement.id === "search-input"), "search focus via Ctrl+K after export");
+      await key("Escape", "Escape", 27);
       await until(() => read(() => document.querySelector("#search-input").value === "" &&
         document.querySelector("#search-results").hidden), "search Escape clear");
       assert.equal(await read(() => document.querySelector("#search-input").value), "");
@@ -562,25 +893,32 @@ try {
   report.ok = sessionOk &&
     Object.values(report.features).every(value => value === "PASS") &&
     report.remoteRequests.length === 0 && report.runtimeErrors.length === 0;
-} catch (error) {
-  report.ok = false;
-  report.error = error.message;
-} finally {
-  if (socket?.readyState === WebSocket.OPEN && closeBrowser) {
-    closeBrowser();
-    await Promise.race([browserExited, delay(1000)]);
-  }
-  socket?.close();
-  if (chrome.exitCode === null) chrome.kill();
-  await Promise.race([browserExited, delay(750)]);
-  try {
-    const resolvedProfile = await realpath(profile);
-    if (path.dirname(resolvedProfile) === evidenceRoot && resolvedProfile === profile) {
-      await rm(resolvedProfile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
-    }
   } catch (error) {
-    if (error.code !== "ENOENT") console.error(error.message);
+    report.ok = false;
+    report.error = error.message;
+  } finally {
+    if (socket?.readyState === WebSocket.OPEN && closeBrowser) {
+      closeBrowser();
+      await Promise.race([browserExited, delay(1000)]);
+    }
+    socket?.close();
+    if (chrome.exitCode === null) chrome.kill();
+    await Promise.race([browserExited, delay(750)]);
+    try {
+      const resolvedProfile = await realpath(profile);
+      if (path.dirname(resolvedProfile) === evidenceRoot && resolvedProfile === profile) {
+        await rm(resolvedProfile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") console.error(error.message);
+    }
   }
+  console.log(JSON.stringify(report, null, 2));
+  process.exitCode = report.ok ? 0 : 1;
+  return process.exitCode;
 }
-console.log(JSON.stringify(report, null, 2));
-process.exitCode = report.ok ? 0 : 1;
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  await runNavigationCheck(process.argv.slice(2));
+}

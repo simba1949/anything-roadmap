@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "policy_version": "1.0.0",
+  "policy_version": "2.0.0",
   "scope_tier": "Deep",
   "review_profile": "DEEP_SHARDED_DUAL_REVIEW",
   "assurance_tier": "STANDARD_ASSURANCE",
@@ -50,20 +50,15 @@
   "score_delta_third_review_threshold": 5,
   "score_spread_escalation_threshold": 10,
   "core_claim_verification_rate": 1.0,
-  "non_core_claim_sampling_rate": 0.25,
-  "non_core_claim_sampling_minimum": 5,
-  "calibration_required_by_tier": {
-    "Lite": false,
-    "Standard": true,
-    "Deep": true
-  },
+  "non_core_claim_sampling_rate": 0.3,
+  "non_core_claim_sampling_minimum": 10,
   "calibration_min_defect_samples": {
-    "Lite": 2,
+    "Lite": 30,
     "Standard": 30,
     "Deep": 30
   },
   "calibration_min_clean_samples": {
-    "Lite": 2,
+    "Lite": 30,
     "Standard": 30,
     "Deep": 30
   },
@@ -75,5 +70,6 @@
   "deviation_record": [],
   "deep_dimension_weights_version": "rev7-baseline-score-weights",
   "deep_report_scope_min_enabled": true,
-  "deep_scope_consensus_min_enabled": false
+  "deep_scope_consensus_min_enabled": false,
+  "calibration_policy": "BEST_EFFORT"
 }

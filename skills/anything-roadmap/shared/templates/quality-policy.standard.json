@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "policy_version": "1.0.0",
+  "policy_version": "2.0.0",
   "scope_tier": "Standard",
   "review_profile": "STANDARD_DUAL_REVIEW",
   "assurance_tier": "STANDARD_ASSURANCE",
@@ -52,25 +52,21 @@
   "core_claim_verification_rate": 1.0,
   "non_core_claim_sampling_rate": 0.25,
   "non_core_claim_sampling_minimum": 5,
-  "calibration_required_by_tier": {
-    "Lite": false,
-    "Standard": true,
-    "Deep": true
-  },
   "calibration_min_defect_samples": {
-    "Lite": 2,
+    "Lite": 30,
     "Standard": 30,
     "Deep": 30
   },
   "calibration_min_clean_samples": {
-    "Lite": 2,
+    "Lite": 30,
     "Standard": 30,
     "Deep": 30
   },
-  "deep_shard_risk_factor_min": 0.5,
-  "deep_shard_risk_factor_max": 2,
+  "deep_shard_risk_factor_min": 0.1,
+  "deep_shard_risk_factor_max": 1.0,
   "html_text_coverage_threshold": 0.98,
   "browser_test_requirement": "DEGRADATION_REQUIRES_CONFIRMATION",
   "allowed_degradations": [],
-  "deviation_record": []
+  "deviation_record": [],
+  "calibration_policy": "BEST_EFFORT"
 }

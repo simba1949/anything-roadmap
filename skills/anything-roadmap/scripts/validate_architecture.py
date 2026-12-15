@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared" / "runtime"))
 
 from roadmap_checks import (  # noqa: E402
+    _dfs_order,
     check_architecture,
     check_scope,
     document,
@@ -66,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
                 "topic_count": sum(1 for node in nodes if node.get("type") == "topic"),
                 "knowledge_point_count": sum(1 for node in nodes if node.get("type") == "knowledge_point"),
                 "prerequisite_edges": sum(len(node.get("prerequisites") or []) for node in nodes),
+                "module_order": [str(node.get("id")) for node in nodes if node.get("parent_id") is None],
+                "learning_path_order": _dfs_order(nodes),
                 "scope_count": len(records(cycle, "requirements", "included_scope")),
                 "disposition_count": len(records(cycle, "scope", "dispositions")),
             }

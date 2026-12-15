@@ -97,11 +97,22 @@ def main(argv: list[str] | None = None) -> int:
                 add_error(result, error["condition"], file="04-learning-map/learning-map.md", node_id=error.get("node_id"), claim_id=error.get("claim_id"))
         if not result["ok"]:
             return finish(result, output=args.output, code="BUILD_REFUSED")
+        assert document is not None
         review = result["data"].get("review") or {}
         report = review.get("report") or {}
         request = review.get("request") or {}
         built_at = now_iso()
-        page = render_html(document, cycle.json.get("requirements") or {}, cycle.json.get("policy") or {}, report, built_at=built_at)
+        page = render_html(
+            document,
+            cycle.json.get("requirements") or {},
+            cycle.json.get("policy") or {},
+            report,
+            built_at=built_at,
+            evidence=cycle.json.get("evidence"),
+            claims_registry=cycle.json.get("claims"),
+            gaps=cycle.json.get("gaps"),
+            scope_disposition=cycle.json.get("scope"),
+        )
         page_bytes = page.encode("utf-8")
         version_root = release_root(cycle)
         formal_path = deliverable_html_path(cycle)
@@ -168,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             add_warning(
                 result,
                 "LEGACY_HTML_PRESERVED: %s uses an earlier layout and is kept as frozen evidence"
-                % lexical_relative(cycle, legacy_project_page),
+                % sidecar_html_path(cycle, legacy_project_page),
             )
         atomic_write_bytes(html_path, page_bytes)
         sidecar = {
@@ -219,14 +230,6 @@ def main(argv: list[str] | None = None) -> int:
 def _sha(cycle, name: str) -> str | None:
     document = cycle.text.get(name)
     return document.sha256 if document else None
-
-
-def lexical_relative(cycle, page: Path) -> str:
-    """Return ``page`` relative to the generated project root, when possible."""
-    try:
-        return page.resolve().relative_to(cycle.path.parents[1].resolve()).as_posix()
-    except ValueError:
-        return page.name
 
 
 def _apply_fixture_demo(result: dict, cycle) -> None:

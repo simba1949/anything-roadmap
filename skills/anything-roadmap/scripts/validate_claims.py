@@ -20,7 +20,6 @@ from roadmap_checks import (  # noqa: E402
     load_cycle,
     records,
     require_file,
-    sampling_plan,
     validate_schemas,
 )
 from roadmap_runtime import (  # noqa: E402
@@ -54,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         for name in ("requirements", "policy", "architecture", "claims", "evidence", "gaps"):
             if name in cycle.text:
                 bind_input(result, name, cycle.file(name))
-        validate_schemas(result, cycle, store, "requirements", "policy", "evidence", "claims", "gaps")
+        validate_schemas(result, cycle, store, "requirements", "policy", "architecture", "evidence", "claims", "gaps")
         check_execution_mode(result, cycle)
         plan = check_claims(result, cycle)
         claims = records(cycle, "claims", "claims")
