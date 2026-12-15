@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared" / "runtime"))
 
@@ -25,6 +26,7 @@ from roadmap_document import parse_learning_map_text  # noqa: E402
 from roadmap_html import derived_downloads, extract_payload  # noqa: E402
 from roadmap_runtime import (  # noqa: E402
     MALFORMED_INPUT_EXCEPTIONS,
+    InputError,
     RoadmapError,
     add_cycle_arguments,
     add_error,
@@ -74,16 +76,17 @@ def main(argv: list[str] | None = None) -> int:
         if report_problem is not None:
             add_error(result, report_problem, file=html_label)
             return finish(result, output=args.output, code="EXPORT_FAILED")
+        assert report_path is not None
         if external_report:
             add_warning(
                 result,
                 "REPORT_OUTSIDE_FROZEN_RELEASE: the frozen release is read-only; the verification report goes to %s"
                 % report_path.as_posix(),
             )
-        report = {
+        report: dict[str, Any] = {
             "schema_version": "1.0",
             "checked_at": now_iso(),
-            "html": html_path.as_posix(),
+            "html": html_label,
             "source": "04-learning-map/learning-map.md",
             "encoding": "base64",
             "errors": [],
@@ -99,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             page = html_path.read_text(encoding="utf-8")
             try:
                 payload = extract_payload(page)
-            except ValueError as error:
+            except (ValueError, InputError) as error:
                 add_error(result, "EXPORT_PAYLOAD_INVALID: %s" % error, file=html_label)
                 payload = None
             if payload is not None:
@@ -184,7 +187,7 @@ def _describe(data: bytes) -> dict:
         newline = "\r"
     else:
         newline = "\n"
-    return {"newline": newline, "trailing_newline": body.endswith(b"\n")}
+    return {"newline": newline, "trailing_newline": body.endswith(b"\n") or body.endswith(b"\r")}
 
 
 if __name__ == "__main__":

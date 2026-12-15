@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         for name in ("requirements", "policy", "architecture", "claims", "map"):
             if name in cycle.text:
                 bind_input(result, name, cycle.file(name))
-        validate_schemas(result, cycle, store, "requirements", "architecture", "claims")
+        validate_schemas(result, cycle, store, "requirements", "policy", "architecture", "claims")
         projection = check_map(result, cycle, store=store)
         if projection is not None:
             result["data"].update(

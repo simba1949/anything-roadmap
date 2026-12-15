@@ -20,9 +20,11 @@ from roadmap_runtime import (  # noqa: E402
     CONTRACT_PATH,
     RoadmapError,
     SchemaStore,
+    add_cycle_arguments,
     add_error,
     add_warning,
     bind_input,
+    cycle_argument,
     fail_fast,
     fail_malformed,
     finish,
@@ -48,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     validate = commands.add_parser("validate", help="validate every machine file in a release cycle")
-    validate.add_argument("--cycle", required=True, type=Path)
+    add_cycle_arguments(validate)
     validate.add_argument("--output", type=Path)
 
     single = commands.add_parser("file", help="validate one JSON file against one schema")
@@ -84,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
 def validate_cycle(args: argparse.Namespace) -> int:
     result = new_result("CONTRACT_VALID")
     store = SchemaStore()
-    cycle = load_cycle(args.cycle)
+    cycle = load_cycle(cycle_argument(args))
     bind_input(result, "workflow-transitions", CONTRACT_PATH)
     for name in CYCLE_DOCUMENTS:
         if name in cycle.missing:
@@ -107,7 +109,6 @@ def validate_cycle(args: argparse.Namespace) -> int:
     else:
         add_warning(result, "learning-map.md is absent")
     check_contract_files(result)
-    check_state_domains(result)
     _check_cross_file_contracts(result, cycle, store)
     result["data"]["cycle"] = cycle.path.as_posix()
     result["data"]["checked_documents"] = [name for name in CYCLE_DOCUMENTS if name not in cycle.missing]
@@ -235,41 +236,6 @@ def check_transition_contract(result: dict) -> None:
         "cross_cycle_edges": len(cross_cycle),
         "proposed_edges": len(raw.get("proposed_additions") or []),
     }
-
-
-def workspace_root() -> Path:
-    """Return the development workspace root that holds ``docs/DEVELOPMENT-STATE.json``.
-
-    The installed skill is self-contained, so the workspace is discovered from the
-    current working directory instead of the skill location.
-    """
-    current = Path.cwd()
-    for candidate in (current, *current.parents):
-        if (candidate / "docs" / "DEVELOPMENT-STATE.json").is_file():
-            return candidate
-    return current
-
-
-def check_state_domains(result: dict) -> None:
-    """Machine files must not carry fields from the other state domain."""
-    runtime_fields = ("current_state", "previous_state", "resume_state", "state_history", "last_transition")
-    construction_fields = ("checkpoint_a", "checkpoint_b", "development_phase")
-    workspace = workspace_root()
-    development = workspace / "docs" / "DEVELOPMENT-STATE.json"
-    if development.is_file():
-        value, _ = read_json_strict(development)
-        for key in runtime_fields:
-            if key in value:
-                add_error(result, "STATE_DOMAIN_LEAK: development-state.%s" % key, file="docs/DEVELOPMENT-STATE.json")
-    for path in (workspace / "docs" / "audits").glob("*.json"):
-        try:
-            value, _ = read_json_strict(path)
-        except Exception:  # noqa: BLE001 - audit snapshots are not all self-describing
-            continue
-        if isinstance(value, dict) and "workflow-state" in value and isinstance(value["workflow-state"], dict):
-            for key in construction_fields:
-                if key in value["workflow-state"]:
-                    add_error(result, "STATE_DOMAIN_LEAK: audit workflow-state.%s" % key, file=path.name)
 
 
 if __name__ == "__main__":

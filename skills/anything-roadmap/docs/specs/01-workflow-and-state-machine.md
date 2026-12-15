@@ -1,30 +1,17 @@
 # 建设与图谱生产工作流
 
-版本：P1-A-1。状态：PROPOSED。职责和布局见 [系统概览](00-system-overview.md)，门禁条件见 [质量规范](02-quality-gates-and-scoring.md)。
+版本：ACTIVE（正式基线）。职责和布局见 [系统概览](00-system-overview.md)，门禁条件见 [质量规范](02-quality-gates-and-scoring.md)。
 
-运行状态名称和当前合法边以提示词第 7.5 节（历史设计基线）为基线。本文件解释架构、责任和需要在 P2 澄清的缺口，不在 P1 创建第二份机器迁移表。
+运行状态名称与合法迁移边以 [workflow-transitions.json](../../shared/contracts/workflow-transitions.json) 为唯一机器真源。
 
 ## 1. 两条工作流与授权域
 
 | 工作流 | 触发 | 状态载体 | 确认点 | 完成代表什么 |
 |---|---|---|---|---|
-| Skills 工程建设 | 首次建设、升级、维护 | `docs/DEVELOPMENT-STATE.json` | 架构 A、协议 B | 工程当前阶段产物完成；不等于某个图谱已发布 |
+| Skills 工程建设 | 仓库级功能升级、修复与维护 | `docs/design-log/DESIGN-LOG-0.0.1.md` | 仓库基线评审与测试验收 | 工程产物完成；不等于某个图谱已发布 |
 | 图谱生产 | 某次学习需求、已发布图谱更新 | 每个 Release Cycle 的 `workflow-state.json` | 需求 G1、范围变更、具体发布降级 | 该周期的内容和页面达到策略要求 |
 
-```mermaid
-flowchart LR
-  P0[P0 环境审计] --> P1[P1 架构方案]
-  P1 --> A{检查点 A}
-  A -->|确认架构| P2[P2 核心协议与最小 Schema]
-  A -->|调整| P1
-  P2 --> B{检查点 B}
-  B -->|确认协议| P3[P3 Lite MVP]
-  B -->|调整| P2
-  P3 -->|MVP 通过且范围确认| P4[P4 Standard]
-  P4 -->|按需确认| P5[P5 Deep 增强]
-```
-
-未确认 A 时停在 P1；未确认 B 时不生成依赖该协议的正式实现。支持当前交互时记录 `PENDING_CONFIRMATION`，不能把正常等待写成已批准；仅无法等待用户时按提示词第 0.4 节写 `BLOCKED_WAITING_USER`。P0–P5 和检查点状态不进入图谱运行状态。
+工程研发决策记录于 `docs/design-log/DESIGN-LOG-0.0.1.md`，不混入任何图谱运行 `workflow-state.json`。图谱生产侧支持当前交互时记录待确认状态，仅无法等待用户时写入 `BLOCKED_WAITING_USER`。
 
 ## 2. 图谱核心生产流程
 
@@ -60,7 +47,7 @@ flowchart TD
 
 ## 3. 运行阶段与责任交接
 
-| 提示词中的状态段 | 执行与权威输入 | 允许推进的依据 | 失败处理 |
+| 状态段 | 执行与权威输入 | 允许推进的依据 | 失败处理 |
 |---|---|---|---|
 | `DRAFT_INTAKE` → `AWAITING_CONFIRMATION` → `REQUIREMENT_CONFIRMED` | Intake 汇总需求与策略建议 | 真实用户确认及 G1 契约检查 | 缺关键输入停留/阻塞；不能把工程 A 当作需求确认 |
 | `PROJECT_INITIALIZED` | 主控调用初始化入口 | 项目路径、首周期、初始状态和 manifest 建立 | 重复初始化、冲突路径、覆盖旧周期时拒绝 |
@@ -72,9 +59,9 @@ flowchart TD
 | `HTML_VALIDATING` → 完成状态 | Web Validator → 主控 | G4 结果与必要的用户降级确认 | 页面错误回 Builder；正文错误使相应批准失效并回上游 |
 | `CHANGE_TRIAGE` / `AWAITING_REQUIREMENT_RECONFIRMATION` | 主控、Intake、对应内容角色 | 变更影响分析与真实新需求确认 | 保留旧周期，不能借旧报告批准新哈希 |
 
-G1 前的摘要与确认记录保存在任务草稿上下文，不创建正式图谱项目。初始化时导入真实已发生的 Intake 记录并校验前置条件；不能伪造确认事件。草稿持久化和初始迁移导入的精确合同由 P2 确认。
+G1 前的摘要与确认记录保存在任务草稿上下文，不创建正式图谱项目。初始化时导入真实已发生的 Intake 记录并校验前置条件；不能伪造确认事件。
 
-角色交接必须携带当前项目/周期、任务目标、允许输入路径与哈希、预期产物、适用门禁、责任角色及失败去向。这里只确认交接内容类别，字段和序列化结构待 B。
+角色交接必须携带当前项目/周期、任务目标、允许输入路径与哈希、预期产物、适用门禁、责任角色及失败去向，按 [数据合同规范](03-data-contracts-and-file-protocols.md) 的 `common.handoff` 结构执行。
 
 ## 4. 失败、变更与恢复
 
@@ -91,41 +78,38 @@ G1 前的摘要与确认记录保存在任务草稿上下文，不创建正式�
 
 执行次数和停滞条件从质量策略读取；达到上限或连续无改善时停止无效循环并说明阻塞。恢复和修复不能改变评分阈值来消除失败。
 
-完成周期保持只读。新请求先作影响分析，新周期保留稳定 ID 和父周期关联，重新登记变化证据与内容；不覆盖已发布周期。跨周期的逻辑迁移需要 P2 明确记录位置，见第 6 节。
+完成周期保持只读。新请求先作影响分析，新周期保留稳定 ID 和父周期关联，重新登记变化证据与内容；不覆盖已发布周期。跨周期变更上下文与继承规则见第 6 节与第 7 节。
 
-## 5. MVP 脚本与受控写入边界
+## 5. 核心脚本与受控写入边界
 
-入口名单采用提示词第 12.0 节的十个 MVP 脚本。以下为职责分配提案，不是已实现命令；具体参数、子命令、输入字段和跨文件写入策略交 B 确认。
+下列脚本为图谱生产管线的核心执行入口，统一位于图谱工具根的 `scripts/` 目录；具体参数以各脚本 `--help` 与 [数据合同规范](03-data-contracts-and-file-protocols.md) 为准。
 
-| 入口 | MVP 职责 | 主要调用者与检验点 |
+| 入口 | 核心职责 | 主要调用者与检验点 |
 |---|---|---|
-| `contract_validator.py` | 校验实际用到的 JSON 契约 | 所有受控入口；拒绝缺字段、错误类型、非法枚举 |
+| `contract_validator.py` | 校验实际用到的 JSON 契约与 Schema 元校验 | 所有受控入口；拒绝缺字段、错误类型、非法枚举 |
 | `init_project.py` | G1 后创建项目/新周期并登记初始策略、状态、manifest | 主控；拒绝路径逃逸、冲突或旧周期覆盖 |
-| `update_state.py` | 唯一运行状态更新入口；MVP 同时承接串行产物/已校验评审登记与 manifest 更新 | 主控；只接受合法事件与目标，写入前验证哈希和门禁 |
+| `update_state.py` | 唯一运行状态更新入口；承接串行产物/已校验评审登记与 manifest 更新 | 主控；只接受合法事件与目标，写入前验证哈希和门禁 |
 | `validate_architecture.py` | 节点、父子关系、引用、范围映射与 DAG | Architect/主控；重复 ID、悬空、自依赖、环均失败 |
 | `validate_map.py` | 确定语法的 Front Matter、节点元数据、节点集和必需结构 | Author/主控；结构集须匹配批准架构 |
 | `validate_claims.py` | Claim 块、Registry、Node/Evidence 引用、核心状态及最终成员对应 | Author/Verifier/主控；拒绝缺失、重复、文本不一致和未验证核心命题 |
-| `check_gate.py` | 组合 G1–G4 检查及有效性判定；MVP 容纳证据覆盖、范围处置与评审合同检查 | 主控/Builder；不接受 Agent 自报 PASS 替代实际检查 |
+| `check_gate.py` | 组合 G1–G4 检查、阶段复用规划及有效性判定 | 主控/Builder；不接受 Agent 自报 PASS 替代实际检查 |
 | `build_html.py` | 重验 G3 后安全构建、嵌入原始字节和记录输入绑定 | Builder；未批准哈希必须失败 |
 | `verify_render.py` | 对照结构/Markdown 检查 DOM 节点、边、Claim、正文覆盖和 H01–H11 标记 | Validator；不以 Builder 自报哈希代替解析 |
 | `verify_export.py` | 还原嵌入字节，与源 Markdown 比较长度、BOM、换行、末尾换行和 SHA-256 | Validator；任何字节差异均失败 |
+| `check_navigation.mjs` | 基于真实 Chromium 执行五视口浏览器交互、H01–H11 与原文下载实测 | Web Validator；无真实运行不能宣称浏览器通过 |
 
-运行入口共享必要的验证/原子写入函数，减少复制，不生成通用存储接口。每次受控写入先验证输入与允许路径，再同目录临时写入和原子替换；MVP 限单写者。多个文件不自动获得事务性：中断时按登记版本检测不一致并阻止推进，P2 明确提交顺序和恢复规则。
+运行入口共享 `shared/runtime/` 中的验证与原子写入函数，减少复制。每次受控写入先验证输入与允许路径，再同目录临时写入和原子替换；提交顺序与中断恢复规则见 [安全与平台适配规范](06-security-and-platform-adapters.md) 与 [Deep 分片评审规范](09-deep-sharded-review.md)。
 
-Intake 可准备未冻结草案；初始化之后的 `workflow-state.json`、`manifest.json`、冻结策略和已接纳评审只能走受控入口。Reviewer 只写请求指定的独立输出，不直接改共享状态。MVP 不支持已冻结策略原地修改；如确需修改，先取得用户确认，创建新版本/周期并重新评估门禁。
+Intake 可准备未冻结草案；初始化之后的 `workflow-state.json`、`manifest.json`、冻结策略和已接纳评审只能走受控入口。Reviewer 只写请求指定的独立输出，不直接改共享状态。已冻结策略不支持原地修改；如确需修改，先取得用户确认，创建新版本/周期并重新评估门禁。
 
-P4 可把成熟职责提取成 `update_manifest.py`、`validate_evidence.py`、`validate_scope_disposition.py`、`create_review_package.py`、`record_review_result.py` 和 `validate_skill_sync.py`。暂不独立建入口不等于省略它们保障的必要条件；MVP 的评审包按请求组装、校验后冻结哈希，并如实记录隔离能力。
+## 6. 已落地的边界合同（S01–S04）
 
-## 6. 留给 P2/B 的明确合同问题
-
-| ID | 规范缺口或待细化点 | 推荐处理与边界 |
+| ID | 边界问题 | 当前合同落地 |
 |---|---|---|
-| S01 | 第 3.5 节要求第二轮研究可反馈 Architect，但第 7.5 表未直接给出 R2 研究/验证回架构设计的边 | B 方案中显式提出 `RESEARCH_PHASE2`、`EVIDENCE_PHASE2` 到 `ARCHITECTURE_DESIGN` 的受控补边及失效条件；未获 B 批准前按现表进入 BLOCKED，不擅加合法边 |
-| S02 | 完成周期不能覆盖，但表含 COMPLETED → CHANGE_TRIAGE | 将它解释为项目级新请求到新周期的逻辑交接，保留旧周期文件不变；P2 明确草稿、初始化和新周期历史的记录规则 |
-| S03 | MVP 入口较少，仍须受控登记评审、manifest 和范围/证据检查 | P2 定义已有入口内的最小职责和校验顺序，不借脚本数量裁剪核心质量 |
-| S04 | 跨文件原子替换不等于整体事务 | 明确单写者提交、完整性复核和中断恢复；不增加未经验证的事务保证 |
-
-上述内容是架构已识别的问题和推荐方向，不代表提前批准数据协议、改变状态定义或豁免门禁。
+| S01 | 第二轮研究需向 Architect 反馈结构问题 | 已在 `workflow-transitions.json`（`status: ACTIVE`）激活 `RESEARCH_PHASE2`、`EVIDENCE_PHASE2` 到 `ARCHITECTURE_DESIGN` 的受控回退边与失效清单（`ARCHITECTURE_FEEDBACK_RECORDED`） |
+| S02 | 完成周期不可覆盖，但需支持后续修订 | 合同已落地为跨周期新请求上下文（`cross_cycle_transitions`），保留旧周期文件只读不变 |
+| S03 | 入口脚本承接受控登记与门禁检查 | 现有受控入口内已实现登记顺序、校验与原子替换，不借脚本数量裁剪核心质量 |
+| S04 | 跨文件原子替换不等于硬件断电级事务 | 已通过单写者提交、完整性复核与中断恢复实现（见 `06` 与 `09`）；仍不承诺断电级全局原子性 |
 
 ## 7. 阶段成果复用协议
 

@@ -21,8 +21,8 @@ description: 独立复核证据与命题：重新访问原始来源、核对版�
 
 ## 输出
 
-- 更新后的 `evidence-ledger.json`：`verification_status`、`verified_at`、`verification_assurance_level`、`retrieval_method`、`retrieved_content_sha256`、支持位置与备注。
-- 更新后的 `claims-registry.json`：`verification_status`、`verification_mode`（`LIVE_ORIGINAL` 或 `FIXTURE_REPLAY`）、`rechecked_sources`（每条重新访问的 URL、时间、内容哈希、支持位置）、`verification_notes`。
+- 更新后的 `evidence-ledger.json`：按 `evidence-ledger.schema.json` 更新 `verification_status`、`accessed_at`、`retrieval_method`、`retrieved_content_sha256`、`notes`（不得写入 Schema 未声明的额外字段）。
+- 更新后的 `claims-registry.json`：按 `claims-registry.schema.json` 写入 `verification_status`、`verified_at`、`verification_assurance_level`、`verification_mode`（`LIVE_ORIGINAL` 或 `FIXTURE_REPLAY`）、`rechecked_sources`（每条重新访问的 URL、时间、内容哈希、支持位置）、`verification_notes`。
 - 仍未解决的冲突写入 `research-gap-register.json`。
 
 ## 不可违背

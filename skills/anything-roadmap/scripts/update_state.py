@@ -22,7 +22,6 @@ Exit codes: 0 done, 1 refused, 2 bad input, 3 missing dependency.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from dataclasses import replace
@@ -46,6 +45,7 @@ from roadmap_checks import (  # noqa: E402
     check_review,
     derive_deep_architecture_approval,
     expected_package_payload,
+    frozen_release_reason,
     gate_g1,
     gate_g2,
     gate_g2_r1,
@@ -70,7 +70,6 @@ from roadmap_runtime import (  # noqa: E402
     DEEP_PROFILE,
     EMPTY_SHA256,
     FINAL_STATES,
-    GLOBAL_STAGE,
     LOCK_FILE,
     MALFORMED_INPUT_EXCEPTIONS,
     ROLE,
@@ -133,7 +132,6 @@ from roadmap_runtime import (  # noqa: E402
     sha256_bytes,
     sha256_file,
     transaction_id,
-    validate_journal,
     validate_scores_file_bytes,
     write_journal,
 )
@@ -225,9 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_p.add_argument(
         "--review-round",
         type=int,
-        choices=tuple(range(1, 10)),
         default=1,
-        help="review round recorded in a sidecar file (bounded by review_attempt_limit=9)",
+        help="review round recorded in a sidecar file (bounded by policy.review_attempt_limit)",
     )
     prepare_p.add_argument("--output", type=Path)
 
@@ -290,7 +287,8 @@ def build_parser() -> argparse.ArgumentParser:
     recover_binding_p.add_argument("--abort", action="store_true", help="abort an untouched transaction")
     recover_binding_p.add_argument("--dry-run", action="store_true", help="report the state without writing")
     recover_binding_p.add_argument("--force-lock", action="store_true", help="take over a stale lock")
-    recover_binding_p.add_argument("--reason", help="mandatory reason when --force-lock is passed on recovery entries")
+    recover_binding_p.add_argument("--lock-reason", help="mandatory reason when --force-lock is passed on recovery entries")
+    recover_binding_p.add_argument("--reason", help="deprecated alias for --lock-reason on recovery entries")
     recover_binding_p.add_argument("--output", type=Path)
 
     inspect_acc_p = commands.add_parser(
@@ -308,7 +306,8 @@ def build_parser() -> argparse.ArgumentParser:
     recover_acc_p.add_argument("--transaction-id", help="expected 32-hex transaction id")
     recover_acc_p.add_argument("--dry-run", action="store_true")
     recover_acc_p.add_argument("--force-lock", action="store_true", help="take over a stale lock")
-    recover_acc_p.add_argument("--reason", help="mandatory reason when --force-lock is passed on recovery entries")
+    recover_acc_p.add_argument("--lock-reason", help="mandatory reason when --force-lock is passed on recovery entries")
+    recover_acc_p.add_argument("--reason", help="deprecated alias for --lock-reason on recovery entries")
     recover_acc_p.add_argument("--output", type=Path)
     return parser
 
@@ -352,12 +351,24 @@ def inspect_binding(args: argparse.Namespace) -> int:
     return finish(result, output=args.output)
 
 
+def _resolve_recovery_lock_reason(args: argparse.Namespace, subcommand: str) -> str | None:
+    lock_reason = getattr(args, "lock_reason", None)
+    reason = getattr(args, "reason", None)
+    lr_clean = lock_reason.strip() if isinstance(lock_reason, str) else ""
+    r_clean = reason.strip() if isinstance(reason, str) else ""
+    if lr_clean and r_clean and lr_clean != r_clean:
+        raise InputError("--lock-reason and --reason differ on %s" % subcommand)
+    chosen = lr_clean or r_clean
+    if getattr(args, "force_lock", False) and not chosen:
+        raise InputError("--force-lock on %s requires --lock-reason or --reason" % subcommand)
+    return chosen or None
+
+
 def recover_binding(args: argparse.Namespace) -> int:
     result = new_result("BINDING_RECOVERED")
     if args.resume and args.abort:
         raise InputError("--resume and --abort are mutually exclusive")
-    if args.force_lock and (not isinstance(args.reason, str) or not args.reason.strip()):
-        raise InputError("--force-lock on recover-binding requires --reason")
+    lock_reason = _resolve_recovery_lock_reason(args, "recover-binding")
     explicit_txid = _validate_explicit_txid(args.transaction_id)
     resolved = _resolve_cycle_for_entry(args, result)
     if resolved is None:
@@ -429,7 +440,7 @@ def recover_binding(args: argparse.Namespace) -> int:
             cycle.path,
             purpose="recover-binding",
             force=args.force_lock,
-            reason=args.reason,
+            reason=lock_reason,
             transaction_id=journal["transaction_id"],
         ) as lock:
             outcome = engine_recover_binding(
@@ -466,8 +477,7 @@ def inspect_acceptance(args: argparse.Namespace) -> int:
 
 def recover_acceptance(args: argparse.Namespace) -> int:
     result = new_result("ACCEPTANCE_RECOVERED")
-    if args.force_lock and (not isinstance(args.reason, str) or not args.reason.strip()):
-        raise InputError("--force-lock on recover-acceptance requires --reason")
+    lock_reason = _resolve_recovery_lock_reason(args, "recover-acceptance")
     explicit_txid = _validate_explicit_txid(args.transaction_id)
     resolved = _resolve_cycle_for_entry(args, result)
     if resolved is None:
@@ -494,7 +504,7 @@ def recover_acceptance(args: argparse.Namespace) -> int:
             cycle.path,
             purpose="recover-acceptance",
             force=args.force_lock,
-            reason=args.reason,
+            reason=lock_reason,
             transaction_id=explicit_txid,
         ) as lock:
             outcome = recover_acceptance_state(
@@ -688,7 +698,7 @@ def transition(args: argparse.Namespace) -> int:
         raise RoadmapError("cycle has no workflow-state.json or manifest.json")
 
     policy = _deep_policy(cycle)
-    is_deep = policy.get("scope_tier") == "Deep" or policy.get("review_profile") == DEEP_PROFILE_VALUE
+    is_deep = policy.get("review_profile") == DEEP_PROFILE_VALUE
     identity_args = build_transition_identity_args(
         to=args.to,
         actor=args.actor,
@@ -718,7 +728,7 @@ def transition(args: argparse.Namespace) -> int:
 
     workflow = cycle.json["workflow"]
     manifest = cycle.json["manifest"]
-    _require_clean_writes(result, cycle)
+    _require_clean_writes(result, cycle, allow_final=True)
     if not result["ok"]:
         return finish(result, output=args.output, code="STATE_UPDATE_REFUSED")
     current = workflow.get("current_state")
@@ -729,7 +739,7 @@ def transition(args: argparse.Namespace) -> int:
     if args.actor not in ROLE:
         raise RoadmapError("actor must be one of the nine skills: %r" % args.actor)
 
-    resuming = current in RESUMABLE
+    resuming = current in RESUMABLE and not transitions.is_allowed(current, target)
     if resuming:
         last = workflow.get("last_transition") or {}
         recorded_resume = workflow.get("resume_state")
@@ -774,8 +784,22 @@ def transition(args: argparse.Namespace) -> int:
             add_error(result, "C11_RESUME_STATE_REQUIRED", file=CYCLE_FILES["workflow"], field="resume_state")
         elif resume_state in set(RESUMABLE) | set(FINAL_STATES):
             add_error(result, "C11_RESUME_STATE_ILLEGAL: %s" % resume_state, file=CYCLE_FILES["workflow"], field="resume_state")
+        elif resume_state != current:
+            add_error(
+                result,
+                "C11_RESUME_NOT_BOUND_TO_PREVIOUS: resume_state %s != current_state %s" % (resume_state, current),
+                file=CYCLE_FILES["workflow"],
+                field="resume_state",
+            )
         if target == "BLOCKED":
             blocked_from = args.blocked_from or current
+            if blocked_from != current:
+                add_error(
+                    result,
+                    "C11_BLOCKED_ORIGIN_DIFFERS: blocked_from %s != current_state %s" % (blocked_from, current),
+                    file=CYCLE_FILES["workflow"],
+                    field="blocked_from_state",
+                )
             blocked_reason = args.blocked_reason
             if not blocked_reason:
                 add_error(result, "C11_BLOCKED_REASON_REQUIRED", file=CYCLE_FILES["workflow"], field="blocked_reason")
@@ -800,6 +824,7 @@ def transition(args: argparse.Namespace) -> int:
     event_id = "EV-%03d" % (len(workflow.get("state_history") or []) + 1)
     gate = guard_gate_key(guard) if not resuming and guard else None
     transaction_id_value = explicit_txid or transaction_id("transition", current, target, event_id)
+    invalidated = transitions.invalidations(current, target) if not resuming else []
     event = {
         "event_id": event_id,
         "from_state": current,
@@ -814,6 +839,10 @@ def transition(args: argparse.Namespace) -> int:
         "gate_results": gate_results,
         "reason": args.reason,
     }
+    if invalidated:
+        event["invalidated"] = invalidated
+    if not resuming and transitions.requires_feedback_record(current, target) and args.feedback_ref:
+        event["feedback_ref"] = safe_relpath(args.feedback_ref)
     event["input_hashes"] = {key: value for key, value in event["input_hashes"].items() if value}
     next_workflow = dict(workflow)
     next_workflow.update(
@@ -857,7 +886,7 @@ def transition(args: argparse.Namespace) -> int:
             "event_id": event["event_id"],
             "transaction_id": transaction_id_value,
             "request_sha256": req_identity["request_sha256"],
-            "invalidated": transitions.invalidations(current, target) if not resuming else [],
+            "invalidated": invalidated,
         }
     )
     return finish(result, output=args.output, code=None if result["ok"] else "STATE_UPDATE_REFUSED")
@@ -868,7 +897,7 @@ def reuse_artifacts(args: argparse.Namespace) -> int:
     store = SchemaStore()
     resolved = _resolve_cycle_for_entry(args, result)
     if resolved is None:
-        return finish(result, output=args.output)
+        return finish(result, output=args.output, code="STAGE_REUSE_REFUSED")
     cycle, _ = resolved
     parent = load_cycle(args.from_cycle)
     if args.output:
@@ -881,14 +910,22 @@ def reuse_artifacts(args: argparse.Namespace) -> int:
     _require_clean_writes(result, cycle)
     if not result["ok"]:
         return finish(result, output=args.output, code="STAGE_REUSE_REFUSED")
+    current_state = (cycle.json.get("workflow") or {}).get("current_state")
+    if current_state == "MARKDOWN_APPROVED":
+        next_state = "HTML_BUILDING"
+    elif current_state == "HTML_BUILDING":
+        next_state = "HTML_VALIDATING"
+    else:
+        next_state = "RESEARCH_PHASE1"
     files = carry_forward(cycle, parent, through=args.through, keep=args.keep, directive=args.directive)
     entries = [(path, "OTHER", "anything-roadmap") for path in files]
     known_inputs = {cycle.label(name): value.sha256 for name, value in cycle.text.items()}
     _register_artifacts(result, store, cycle, entries,
                         business=[{"path": path, "data": data, "reuse_base_sha256": known_inputs.get(path)}
                                   for path, data in files.items()])
-    result["data"].update({"through": args.through, "parent": str(parent.path), "execution": "REUSED",
-                           "files": list(files), "next_state": "RESEARCH_PHASE1"})
+    if result["ok"]:
+        result["data"].update({"through": args.through, "parent": str(parent.path), "execution": "REUSED",
+                               "files": list(files), "next_state": next_state})
     return finish(result, output=args.output, code=None if result["ok"] else "STAGE_REUSE_REFUSED")
 
 
@@ -918,13 +955,6 @@ def register(args: argparse.Namespace) -> int:
     workflow = cycle.json["workflow"]
     manifest = cycle.json["manifest"]
     _require_clean_writes(result, cycle)
-    if workflow.get("current_state") in FINAL_STATES:
-        add_error(
-            result,
-            "CROSS_CYCLE_REQUIRES_NEW_REQUEST: a completed cycle cannot be modified",
-            file=CYCLE_FILES["workflow"],
-            field="current_state",
-        )
     if not result["ok"]:
         return finish(result, output=args.output, code="REGISTRATION_REFUSED")
     if args.dry_run:
@@ -1005,8 +1035,10 @@ def _recover_locked(args: argparse.Namespace, result: dict, lock: CycleLock) -> 
     bind_input(result, "pending-update", pending_path)
     store = SchemaStore()
     transitions = Transitions()
-    workflow = cycle.json.get("workflow") if isinstance(cycle.json.get("workflow"), dict) else {}
-    manifest = cycle.json.get("manifest") if isinstance(cycle.json.get("manifest"), dict) else {}
+    workflow_raw = cycle.json.get("workflow")
+    workflow: dict[str, Any] = workflow_raw if isinstance(workflow_raw, dict) else {}
+    manifest_raw = cycle.json.get("manifest")
+    manifest: dict[str, Any] = manifest_raw if isinstance(manifest_raw, dict) else {}
     workflow_sha = sha256_file(cycle.file("workflow"))
     manifest_sha = sha256_file(cycle.file("manifest"))
     previous_state_sha = pending.get("previous_state_sha256")
@@ -1035,6 +1067,7 @@ def _recover_locked(args: argparse.Namespace, result: dict, lock: CycleLock) -> 
         and next_manifest.get("transaction_id") == txid
     )
     if candidate_ready:
+        assert isinstance(next_state, dict) and isinstance(next_manifest, dict)
         _revalidate_candidate(result, cycle, store, transitions, next_state, next_manifest, pending)
         if not result["ok"]:
             result["data"]["status"] = "MANUAL_RESOLUTION_REQUIRED"
@@ -1110,9 +1143,12 @@ def _revalidate_candidate(
             file=PENDING_FILE,
             field="artifact_bindings",
         )
-    history = next_state.get("state_history") if isinstance(next_state.get("state_history"), list) else []
-    recorded = cycle.json.get("workflow") if isinstance(cycle.json.get("workflow"), dict) else {}
-    current_history = recorded.get("state_history") if isinstance(recorded.get("state_history"), list) else []
+    history_raw = next_state.get("state_history")
+    history: list[Any] = history_raw if isinstance(history_raw, list) else []
+    recorded_raw = cycle.json.get("workflow")
+    recorded: dict[str, Any] = recorded_raw if isinstance(recorded_raw, dict) else {}
+    current_history_raw = recorded.get("state_history")
+    current_history: list[Any] = current_history_raw if isinstance(current_history_raw, list) else []
     last = history[-1] if history and isinstance(history[-1], dict) else {}
     if not last:
         add_error(
@@ -1136,25 +1172,92 @@ def _revalidate_candidate(
                 file=PENDING_FILE,
                 field="next_state.state_history",
             )
+    if len(history) == len(current_history):
+        if history != current_history:
+            add_error(
+                result,
+                "C11_HISTORY_MISMATCH: non-transition candidate rewrote recorded history",
+                file=PENDING_FILE,
+                field="next_state.state_history",
+            )
+        for state_field in (
+            "current_state",
+            "previous_state",
+            "resume_state",
+            "blocked_from_state",
+            "blocked_reason",
+            "last_transition",
+        ):
+            if next_state.get(state_field) != recorded.get(state_field):
+                add_error(
+                    result,
+                    "C11_HISTORY_MISMATCH: non-transition candidate modified %s" % state_field,
+                    file=PENDING_FILE,
+                    field="next_state.%s" % state_field,
+                )
+        return
     if len(history) != len(current_history) + 1:
         add_error(
             result,
-            "C11_HISTORY_MISMATCH: the candidate must append exactly one transition to the recorded history",
+            "C11_HISTORY_MISMATCH: the candidate must append at most one transition to the recorded history",
             file=PENDING_FILE,
             field="next_state.state_history",
         )
-    else:
-        for before, after in zip(current_history, history):
-            if before != after:
-                add_error(
-                    result,
-                    "C11_HISTORY_MISMATCH: the candidate rewrote already recorded history",
-                    file=PENDING_FILE,
-                    field="next_state.state_history",
-                )
-                break
+        return
+    for before, after in zip(current_history, history):
+        if before != after:
+            add_error(
+                result,
+                "C11_HISTORY_MISMATCH: the candidate rewrote already recorded history",
+                file=PENDING_FILE,
+                field="next_state.state_history",
+            )
+            break
     source = last.get("from_state") if isinstance(last.get("from_state"), str) else None
     target = last.get("to_state") if isinstance(last.get("to_state"), str) else None
+    if (
+        source is not None and target is not None
+        and source in transitions.dynamic_resume and not transitions.is_allowed(source, target)
+    ):
+        prev_last_raw = recorded.get("last_transition")
+        prev_last: dict[str, Any] = prev_last_raw if isinstance(prev_last_raw, dict) else {}
+        recorded_resume = recorded.get("resume_state")
+        if (
+            target != recorded_resume
+            or target in set(transitions.dynamic_resume) | set(FINAL_STATES)
+            or prev_last.get("to_state") != source
+            or prev_last.get("from_state") != target
+        ):
+            add_error(
+                result,
+                "C11_RESUME_EDGE_ILLEGAL: %s -> %s does not match recorded pause/block origin" % (source, target),
+                file=PENDING_FILE,
+                field="next_state.last_transition",
+            )
+            return
+        resume_guard = transitions.guard(target, source)
+        if not resume_guard:
+            return
+        prev_gates_raw = prev_last.get("gate_results")
+        prev_gates: dict[str, Any] = prev_gates_raw if isinstance(prev_gates_raw, dict) else {}
+        if prev_gates.get(guard_gate_key(resume_guard)) != "PASS":
+            add_error(
+                result,
+                "C11_RESUME_GUARD_STALE: %s" % resume_guard,
+                file=PENDING_FILE,
+                field="next_state.last_transition",
+            )
+            return
+        candidate = replace(cycle, json={**cycle.json, "workflow": next_state})
+        measured = dict(prev_gates)
+        if _run_gate(result, candidate, store, transitions, resume_guard, measured) is False:
+            add_error(
+                result,
+                "GUARD_GATE_FAILED: %s no longer holds for the pending resume" % guard_gate_key(resume_guard),
+                file=PENDING_FILE,
+                field="next_state.last_transition",
+            )
+        return
     if source is None or target is None or not transitions.is_allowed(source, target):
         add_error(
             result,
@@ -1167,7 +1270,8 @@ def _revalidate_candidate(
     if not guard:
         return
     candidate = replace(cycle, json={**cycle.json, "workflow": next_state})
-    recorded_gates = last.get("gate_results") if isinstance(last.get("gate_results"), dict) else {}
+    recorded_gates_raw = last.get("gate_results")
+    recorded_gates: dict[str, Any] = recorded_gates_raw if isinstance(recorded_gates_raw, dict) else {}
     measured = dict(recorded_gates)
     if _run_gate(result, candidate, store, transitions, guard, measured) is False:
         add_error(
@@ -1194,6 +1298,15 @@ def prepare_review(args: argparse.Namespace) -> int:
         add_error(result, "REVIEW_REQUEST_ID_INVALID: %s" % args.request_id, file=CYCLE_FILES["review"])
     requirements = cycle.json.get("requirements") or {}
     policy = cycle.json.get("policy") or {}
+    attempt_limit = policy.get("review_attempt_limit")
+    max_round = attempt_limit if isinstance(attempt_limit, int) and not isinstance(attempt_limit, bool) and attempt_limit >= 1 else 8
+    if args.review_round < 1 or args.review_round > max_round:
+        add_error(
+            result,
+            "REVIEW_ROUND_OUT_OF_RANGE: review_round %d must be between 1 and %d" % (args.review_round, max_round),
+            file=CYCLE_FILES["review"],
+            field="review_round",
+        )
     profile = args.review_profile or policy.get("review_profile")
     if profile != policy.get("review_profile"):
         add_error(
@@ -1264,6 +1377,12 @@ def prepare_review(args: argparse.Namespace) -> int:
         "finding_ids": findings,
         "created_at": now_iso(),
     }
+    cal_raw: bytes | None = None
+    if (result["ok"] and not getattr(args, "dry_run", False)
+            and request["review_type"] == "BLIND_REVIEW" and "calibration_policy" in policy):
+        from calibration import resolve_bundle
+        cal_block, cal_raw = resolve_bundle(policy)
+        request["calibration"] = result["data"]["calibration"] = cal_block
     for message in store.errors("review-request", request):
         add_error(result, "REVIEW_REQUEST_INVALID: %s" % message, file=CYCLE_FILES["review"])
     if not result["ok"] or request_dir is None:
@@ -1276,19 +1395,19 @@ def prepare_review(args: argparse.Namespace) -> int:
         "review_round": args.review_round,
         "created_at": now_iso(),
     }
-    _register_artifacts(
-        result,
-        store,
-        cycle,
-        [
-            (relative, "REVIEW_REQUEST", "anything-roadmap"),
-            (relative_round, "OTHER", "anything-roadmap"),
-        ],
-        business=[
-            {"path": relative, "data": dump_json_text(request).encode("utf-8")},
-            {"path": relative_round, "data": dump_json_text(round_doc).encode("utf-8")},
-        ],
-    )
+    reg_entries = [
+        (relative, "REVIEW_REQUEST", "anything-roadmap"),
+        (relative_round, "OTHER", "anything-roadmap"),
+    ]
+    reg_business = [
+        {"path": relative, "data": dump_json_text(request).encode("utf-8")},
+        {"path": relative_round, "data": dump_json_text(round_doc).encode("utf-8")},
+    ]
+    cal_ref = (request.get("calibration") or {}).get("evidence_ref")
+    if cal_raw is not None and isinstance(cal_ref, str) and cal_ref:
+        reg_entries.append((cal_ref, "OTHER", "anything-roadmap"))
+        reg_business.append({"path": cal_ref, "data": cal_raw})
+    _register_artifacts(result, store, cycle, reg_entries, business=reg_business)
     result["data"].update(
         {
             "request_id": args.request_id,
@@ -1315,6 +1434,9 @@ def accept_review(args: argparse.Namespace) -> int:
     cycle, index_entry = resolved
     if "workflow" in cycle.missing or "manifest" in cycle.missing:
         raise RoadmapError("cycle has no workflow-state.json or manifest.json")
+    _require_cycle_mutable(result, cycle)
+    if not result["ok"]:
+        return finish(result, output=args.output, code="REVIEW_REJECTED")
 
     policy = _deep_policy(cycle)
     is_deep_profile = policy.get("review_profile") == DEEP_PROFILE_VALUE
@@ -1361,6 +1483,7 @@ def accept_review(args: argparse.Namespace) -> int:
         "request_id": rid,
         "accepted_at": now_iso(),
         "decision": "ACCEPTED",
+        "calibration": report.get("calibration"),
         "report_sha256": sha256_file(report_path),
         "verdict": report.get("verdict"),
         "scores_total": (report.get("scores") or {}).get("total"),
@@ -1451,6 +1574,7 @@ def _accept_deep_closure(
         "request_id": rid,
         "accepted_at": now_iso(),
         "decision": "ACCEPTED",
+        "calibration": report.get("calibration"),
         "report_sha256": sha256_file(report_path),
         "verdict": report.get("verdict"),
         "scores_total": (report.get("scores") or {}).get("total"),
@@ -1594,6 +1718,7 @@ def _accept_deep_review_abc(
                 "accepted_at": stamp,
                 "decision": "ACCEPTED",
                 "report_verdict": report.get("verdict"),
+                "calibration": report.get("calibration"),
                 "verdict": report.get("verdict"),
                 "review_profile": request_obj.get("review_profile"),
                 "review_type": request_obj.get("review_type"),
@@ -1679,8 +1804,11 @@ def register_adjudication(args: argparse.Namespace) -> int:
     cycle, index_entry = resolved
     if "workflow" in cycle.missing or "manifest" in cycle.missing:
         raise RoadmapError("cycle has no workflow-state.json or manifest.json")
+    _require_cycle_mutable(result, cycle)
+    if not result["ok"]:
+        return finish(result, output=args.output, code="ADJUDICATION_REFUSED")
     policy = _deep_policy(cycle)
-    is_deep = policy.get("scope_tier") == "Deep"
+    is_deep = policy.get("review_profile") == DEEP_PROFILE_VALUE
 
     # §3.1 item 4(c): strict mutual exclusion between Deep HUMAN and legacy Lite/Standard routes (exit 2)
     if is_deep:
@@ -1701,12 +1829,12 @@ def register_adjudication(args: argparse.Namespace) -> int:
     _require_clean_writes(result, cycle)
     if not result["ok"]:
         return finish(result, output=args.output, code="ADJUDICATION_REFUSED")
-    if policy.get("scope_tier") != "Standard":
+    if policy.get("review_profile") != "STANDARD_DUAL_REVIEW":
         add_error(
             result,
-            "STANDARD_ADJUDICATION_TIER_DIFFERS: human adjudication only applies to Standard cycles",
+            "STANDARD_ADJUDICATION_TIER_DIFFERS: human adjudication requires the Standard review profile",
             file=CYCLE_FILES["policy"],
-            field="scope_tier",
+            field="review_profile",
         )
     threshold = policy.get("release_threshold")
     threshold_value = (
@@ -1748,6 +1876,16 @@ def register_adjudication(args: argparse.Namespace) -> int:
         )
     if not result["ok"]:
         return finish(result, output=args.output, code="ADJUDICATION_REFUSED")
+    if args.dry_run:
+        result["data"].update(
+            {
+                "dry_run": True,
+                "adjudication_path": STANDARD_ADJUDICATION_FILE,
+                "decision": args.decision,
+                "consensus_score": args.consensus_score,
+            }
+        )
+        return finish(result, output=args.output)
     document = {
         "schema_version": "1.0",
         "release_cycle_id": (cycle.json.get("workflow") or {}).get("release_cycle_id"),
@@ -1767,6 +1905,9 @@ def register_adjudication(args: argparse.Namespace) -> int:
         cycle,
         [(STANDARD_ADJUDICATION_FILE, "OTHER", "anything-roadmap")],
         business=[{"path": STANDARD_ADJUDICATION_FILE, "data": document_bytes}],
+        explicit_txid=explicit_txid,
+        force_lock=args.force_lock,
+        lock_reason=args.lock_reason,
     )
     result["data"].update(
         {
@@ -1787,20 +1928,20 @@ def _deep_policy(cycle) -> dict:
     return policy
 
 
-def _deep_policy_view(cycle) -> dict:
-    view = dict(_deep_policy(cycle))
+def _deep_policy_view(cycle, policy: dict | None = None) -> dict:
+    view = dict(_deep_policy(cycle) if policy is None else policy)
     if "policy" in cycle.text:
         view["_quality_policy_sha256"] = cycle.text["policy"].sha256
     return view
 
 
 def _deep_require_tier(result: dict, cycle) -> bool:
-    if _deep_policy(cycle).get("scope_tier") != "Deep":
+    if _deep_policy(cycle).get("review_profile") != DEEP_PROFILE_VALUE:
         add_error(
             result,
-            "DEEP_TIER_REQUIRED: this command only applies to Deep cycles",
+            "DEEP_TIER_REQUIRED: this command requires the Deep review profile",
             file=CYCLE_FILES["policy"],
-            field="scope_tier",
+            field="review_profile",
         )
         return False
     return True
@@ -2197,7 +2338,7 @@ def _prepare_deep_review(args, result: dict, store: SchemaStore, cycle, policy: 
     except RoadmapError as error:
         add_error(result, "DEEP_REVIEW_SCOPE_INVALID: %s" % error, file=CYCLE_FILES["review"])
         return finish(result, output=args.output, code="REVIEW_PREPARATION_REFUSED")
-    policy_view = _deep_policy_view_for(cycle, policy)
+    policy_view = _deep_policy_view(cycle, policy)
     architecture = cycle.json.get("architecture") if isinstance(cycle.json.get("architecture"), dict) else None
     try:
         validate_plan(plan, policy_view, architecture=architecture)
@@ -2292,6 +2433,14 @@ def _prepare_deep_review(args, result: dict, store: SchemaStore, cycle, policy: 
         except RoadmapError as error:
             add_error(result, "C07_REVIEW_PACKAGE_PATH_UNSAFE: %s" % error, file=CYCLE_FILES["review"])
             continue
+        if REVIEW_FORBIDDEN.search(relative):
+            add_error(
+                result,
+                "C14_FORBIDDEN_REVIEW_INPUT: %s" % relative,
+                file=CYCLE_FILES["review"],
+                field="package_files",
+            )
+            continue
         if relative in seen_paths:
             continue
         path = cycle.path / relative
@@ -2341,6 +2490,12 @@ def _prepare_deep_review(args, result: dict, store: SchemaStore, cycle, policy: 
     }
     if kind == "SHARD":
         request["shard_id"] = scope_ref
+    cal_raw: bytes | None = None
+    if (result["ok"] and not getattr(args, "dry_run", False)
+            and request["review_type"] == "BLIND_REVIEW" and "calibration_policy" in policy):
+        from calibration import resolve_bundle
+        cal_block, cal_raw = resolve_bundle(policy)
+        request["calibration"] = result["data"]["calibration"] = cal_block
     for message in store.errors("review-request", request):
         add_error(result, "REVIEW_REQUEST_INVALID: %s" % message, file=CYCLE_FILES["review"])
     if not result["ok"]:
@@ -2365,6 +2520,10 @@ def _prepare_deep_review(args, result: dict, store: SchemaStore, cycle, policy: 
         {"path": request_rel, "data": canonical_json_bytes(request)},
         {"path": round_rel, "data": canonical_json_bytes(round_document)},
     ]
+    cal_ref = (request.get("calibration") or {}).get("evidence_ref")
+    if cal_raw is not None and isinstance(cal_ref, str) and cal_ref:
+        entries.append((cal_ref, "OTHER", "anything-roadmap"))
+        business.append({"path": cal_ref, "data": cal_raw})
     _register_artifacts(result, store, cycle, entries, business=business)
     result["data"].update(
         {
@@ -2383,13 +2542,6 @@ def _prepare_deep_review(args, result: dict, store: SchemaStore, cycle, policy: 
 
 def profile_value(policy: dict) -> str:
     return str(policy.get("review_profile"))
-
-
-def _deep_policy_view_for(cycle, policy: dict) -> dict:
-    view = dict(policy)
-    if "policy" in cycle.text:
-        view["_quality_policy_sha256"] = cycle.text["policy"].sha256
-    return view
 
 
 def _register_deep_adjudication(
@@ -2741,7 +2893,29 @@ def _as_list(value: object) -> list:
     return list(value) if isinstance(value, list) else []
 
 
-def _require_clean_writes(result: dict, cycle) -> None:
+def _require_cycle_mutable(result: dict, cycle, *, allow_final: bool = False) -> None:
+    project_root = cycle.path.parents[1] if len(cycle.path.parents) >= 2 else None
+    has_project_meta = bool(
+        project_root
+        and ((project_root / "project.json").is_file() or (project_root / "releases" / "index.json").is_file())
+    )
+    if has_project_meta:
+        frozen = frozen_release_reason(cycle)
+        if frozen is not None:
+            add_error(result, frozen, file=CYCLE_FILES["workflow"])
+    if not allow_final:
+        workflow = cycle.json.get("workflow") or {}
+        if workflow.get("current_state") in FINAL_STATES:
+            add_error(
+                result,
+                "CROSS_CYCLE_REQUIRES_NEW_REQUEST: a completed or cancelled cycle cannot be modified",
+                file=CYCLE_FILES["workflow"],
+                field="current_state",
+            )
+
+
+def _require_clean_writes(result: dict, cycle, *, allow_final: bool = False) -> None:
+    _require_cycle_mutable(result, cycle, allow_final=allow_final)
     if (cycle.path / ACCEPTANCE_PENDING_FILE).exists():
         add_error(
             result,
@@ -3087,34 +3261,38 @@ def _parse_gates(values: list[str], result: dict) -> dict:
 
 
 def _guard_satisfied(guard: str, gate_results: dict) -> bool:
-    if gate_results.get(guard) == "PASS":
-        return True
-    for name, outcome in gate_results.items():
-        if outcome != "PASS":
-            continue
-        if guard == name or guard.startswith(name + "_") or name.startswith(guard + "_"):
-            return True
-    return False
+    expected_key = guard_gate_key(guard)
+    return gate_results.get(guard) == "PASS" or gate_results.get(expected_key) == "PASS"
 
 
-def _gate_runners(cycle, store: SchemaStore, transitions: Transitions) -> dict:
+def _gate_runners(cycle, store: SchemaStore, transitions: Transitions, guard: str | None = None) -> dict:
+    def run_g4(probe: dict) -> None:
+        if guard == "G4_PASS_NO_DEGRADATION":
+            gate_g4(probe, cycle, store=store, allow_degradation=False, require_no_degradation=True)
+        elif guard == "G4_PASS_AND_EXPLICIT_RELEASE_DEGRADATION_CONFIRMATION":
+            gate_g4(probe, cycle, store=store, allow_degradation=True, require_degradation_confirmation=True)
+        else:
+            gate_g4(probe, cycle, store=store)
+
     return {
         "G1": lambda probe: gate_g1(probe, cycle, store=store),
         "G2-R1": lambda probe: gate_g2_r1(probe, cycle, store=store),
         "G2-R2": lambda probe: gate_g2_r2(probe, cycle, store=store, transitions=transitions),
         "G2": lambda probe: gate_g2(probe, cycle, store=store, transitions=transitions),
         "G3": lambda probe: gate_g3(probe, cycle, store=store),
-        "G4": lambda probe: gate_g4(probe, cycle, store=store),
+        "G4": run_g4,
     }
 
 
 def _run_gate(result: dict, cycle, store, transitions, guard: str, gate_results: dict) -> bool | None:
     gate_id = guard_gate_key(guard)
-    runner = _gate_runners(cycle, store, transitions).get(gate_id)
+    runner = _gate_runners(cycle, store, transitions, guard=guard).get(gate_id)
     if runner is None:
         return None
     probe = new_result("GATE_PROBE")
     runner(probe)
+    if gate_id in ("G3", "G4") and "review" in probe["data"]:
+        result["data"]["review"] = probe["data"]["review"]
     passed = probe["ok"] and not probe["errors"]
     gate_results[gate_id] = "PASS" if passed else "FAIL"
     if not passed:

@@ -8,11 +8,11 @@
 
 | 分支 | 条件 | `scores` | `scope_scores` / `scope_score` | `integration_checks` | 特殊约束 |
 |---|---|---|---|---|---|
-| A | `DEEP_SHARDED_DUAL_REVIEW` + `BLIND_REVIEW` + `review_scope.kind=SHARD` | `null` | 4 维（`knowledge_accuracy` 18、`depth_explanation` 12、`teaching_practice` 12、`evidence_traceability` 6；分母 48） | 禁止 | `shard_id` 必填；`package_payload_sha256` 必填；`acceptance` 双摘要 |
-| B | `DEEP_SHARDED_DUAL_REVIEW` + `BLIND_REVIEW` + `review_scope.kind=GLOBAL` | `null` | 5 维（`knowledge_completeness` 18、`architecture_dependencies` 14、`learner_fit` 10、`feasibility` 6、`ai_maintainability` 4；分母 52） | 5 项固定检查全填且全 `PASS` | `shard_id` 禁止；`checked_node_ids` 覆盖全图；`acceptance` 双摘要 |
-| C | `DEEP_SHARDED_DUAL_REVIEW` + `ARCHITECTURE_REVIEW` | 允许 `null` 或 9 维 | 禁止 | 禁止 | 正文尚未生成时 `learning_map_sha256` 允许 `null`；正文存在后必须等于当前字节摘要；可先于计划与冻结接纳 |
-| D | `DEEP_SHARDED_DUAL_REVIEW` + `CLOSURE_AUDIT` | `null` | 禁止 | 禁止 | 沿用既有 Closure Audit 合同（`closure_results` + `verdict` + `request_id` 登记核验） |
-| E | `LITE_SINGLE_REVIEW` / `STANDARD_DUAL_REVIEW` 的三种类型 | 原合同 | 禁止 | 禁止 | `ARCHITECTURE_REVIEW` 与 `BLIND_REVIEW` 报告 `scores:null` 仍触发 `G3_SCORES_REQUIRED` |
+| A | `DEEP_SHARDED_DUAL_REVIEW` + `BLIND_REVIEW` + `review_scope.kind=SHARD` | `null` | 4 维每维 `0..100` 归一化分（权重 `knowledge_accuracy` 18、`depth_explanation` 12、`teaching_practice` 12、`evidence_traceability` 6；分母 48）；`scope_score` 必填 | 禁止 | `shard_id` 与 `review_scope.shard_id` 必填；`package_payload_sha256` 必填；`acceptance` 双摘要 |
+| B | `DEEP_SHARDED_DUAL_REVIEW` + `BLIND_REVIEW` + `review_scope.kind=GLOBAL` | `null` | 5 维每维 `0..100` 归一化分（权重 `knowledge_completeness` 18、`architecture_dependencies` 14、`learner_fit` 10、`feasibility` 6、`ai_maintainability` 4；分母 52）；`scope_score` 必填 | 5 项固定检查全填且全 `PASS` | `shard_id` 与 `review_scope.shard_id` 禁止；`checked_node_ids` 覆盖全图；`acceptance` 双摘要 |
+| C | `DEEP_SHARDED_DUAL_REVIEW` + `ARCHITECTURE_REVIEW` | 允许 `null` 或 9 维（`0..策略权重`） | 禁止 | 禁止 | 正文尚未生成时 `learning_map_sha256` 允许 `null`；正文存在后必须等于当前字节摘要；可先于计划与冻结接纳 |
+| D | `DEEP_SHARDED_DUAL_REVIEW` + `CLOSURE_AUDIT` | `null` | 禁止 | 禁止 | 禁用 `review_scope`/`shard_id`/`scope_scores`/`scope_score`/`integration_checks`/`package_payload_sha256`；沿用既有 Closure Audit 合同（`closure_results` + `verdict` + `request_id` 登记核验） |
+| E | `LITE_SINGLE_REVIEW` / `STANDARD_DUAL_REVIEW` 的三种类型 | 原合同（`BLIND_REVIEW` 必填 9 维 `0..策略权重`，`total=Σ`） | 禁止 | 禁止 | `ARCHITECTURE_REVIEW` 与 `BLIND_REVIEW` 报告 `scores:null` 仍触发 `G3_SCORES_REQUIRED` |
 | F | 缺失 `review_profile` 的历史冻结文件 | 原字节只读 | — | — | 不进入 Deep G3 |
 
 ## 2. 入口时序、冻结与换版边界
@@ -33,6 +33,7 @@
 
 所有评分与门槛比较均使用精确有理数（`fractions.Fraction`），禁止先舍入再比较，禁止浮点容差，禁止引入未加引号浮点字面量或 `NaN`/`Infinity`。
 
+- **评分尺度区别**：Lite / Standard 盲评使用 `scores`（每维 `0..策略权重`，九维相加等于 `total`）；Deep A/B 分片与全局盲评将 `scores` 设为 `null`，改用 `scope_scores`（每维均为 `0..100` 归一化分，按该块各维权重加权后除以块分母 48 或 52 得到 `scope_score`）。
 - **范围归一分（0–100）**：
   - 分片 A：`scope_score_i = (Σ_{d∈SHARD} W_d × s_{i,d}) / 48`
   - 全局 B：`scope_score_G = (Σ_{d∈GLOBAL} W_d × g_d) / 52`
@@ -57,7 +58,7 @@
 3. G1 绑定（`g1_binding` 与周期根 `quality-policy.json` 字节、`requirements.json` 确认记录与 D18/D19 开关一致）；
 4. 接纳、提交链与当前绑定（**4a 首错**：存在未恢复的 Deep 接纳 pending 或普通 binding/root pending 直接返回 `G3_DEEP_ACCEPTANCE_STALE`；4b 核验已接纳 A/B/C 的双摘要与最新 C 批准；4c 校验 `05-review/acceptances/commits/*.json` 合法字段与链连续性，以及 `05-review/acceptances/current-binding.json` 与当前 `manifest.json`/`workflow-state.json` 字节一致）；
 5. 评审包与裁决链（包外层与 payload 哈希、裁决唯一性与全链哈希绑定）；
-6. 报告分表、资格、校准、覆盖与分歧（`PRODUCTION` + `LEVEL_A` + `ATTESTED_BY_HOST|HOST_LOGGED` + 非空 `run_evidence_ref`、Standard 30+30 校准复用、`checked_node_ids` 知识点 ≥ 2 / 结构节点 ≥ 1 / 全局全图、全局 5 项检查全 PASS、P0/P1 指纹分歧）；
+6. 报告分表、资格、校准、覆盖与分歧（`PRODUCTION` + `LEVEL_A` + `ATTESTED_BY_HOST|HOST_LOGGED` + 非空 `run_evidence_ref`、按 Calibration Policy 独立检查匹配的 30+30 校准证据、`checked_node_ids` 知识点 ≥ 2 / 结构节点 ≥ 1 / 全局全图、全局 5 项检查全 PASS、P0/P1 指纹分歧）；
 7. 收敛计算与 HUMAN 90 下限；
 8. D19 → 共识/HUMAN → D18 → 最终发布总分比较。
 

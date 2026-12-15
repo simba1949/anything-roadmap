@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -56,71 +57,6 @@ EXPECTED_SKILLS = (
 
 DISTRIBUTION_MANIFEST = "skill-distribution.json"
 
-# The distribution payload is an explicit inventory, not a count: every path that
-# ships with the nine skills is listed here. Adding, renaming or removing a file
-# requires editing this tuple, so the gate cannot be satisfied by swapping one
-# file for another while keeping the total unchanged.
-EXPECTED_DISTRIBUTION_PATHS = (
-    "anything-roadmap/SKILL.md",
-    "anything-roadmap-architect/SKILL.md",
-    "anything-roadmap-evidence-researcher/SKILL.md",
-    "anything-roadmap-evidence-verifier/SKILL.md",
-    "anything-roadmap-intake/SKILL.md",
-    "anything-roadmap-map-author/SKILL.md",
-    "anything-roadmap-map-reviewer/SKILL.md",
-    "anything-roadmap-web-builder/SKILL.md",
-    "anything-roadmap-web-validator/SKILL.md",
-    "anything-roadmap/docs/specs/00-system-overview.md",
-    "anything-roadmap/docs/specs/01-workflow-and-state-machine.md",
-    "anything-roadmap/docs/specs/02-quality-gates-and-scoring.md",
-    "anything-roadmap/docs/specs/03-data-contracts-and-file-protocols.md",
-    "anything-roadmap/docs/specs/04-research-evidence-and-claims.md",
-    "anything-roadmap/docs/specs/05-learning-map-schema.md",
-    "anything-roadmap/docs/specs/06-security-and-platform-adapters.md",
-    "anything-roadmap/docs/specs/07-html-build-and-export.md",
-    "anything-roadmap/docs/specs/08-testing-and-acceptance.md",
-    "anything-roadmap/docs/specs/09-deep-sharded-review.md",
-    "anything-roadmap/docs/specs/10-learning-map-page-design.md",
-    "anything-roadmap/scripts/build_html.py",
-    "anything-roadmap/scripts/check_gate.py",
-    "anything-roadmap/scripts/check_navigation.mjs",
-    "anything-roadmap/scripts/contract_validator.py",
-    "anything-roadmap/scripts/coverage_guard.py",
-    "anything-roadmap/scripts/init_project.py",
-    "anything-roadmap/scripts/strict_json.py",
-    "anything-roadmap/scripts/update_state.py",
-    "anything-roadmap/scripts/validate_architecture.py",
-    "anything-roadmap/scripts/validate_claims.py",
-    "anything-roadmap/scripts/validate_map.py",
-    "anything-roadmap/scripts/verify_export.py",
-    "anything-roadmap/scripts/verify_render.py",
-    "anything-roadmap/shared/contracts/workflow-transitions.json",
-    "anything-roadmap/shared/runtime/roadmap_checks.py",
-    "anything-roadmap/shared/runtime/roadmap_document.py",
-    "anything-roadmap/shared/runtime/roadmap_html.py",
-    "anything-roadmap/shared/runtime/roadmap_runtime.py",
-    "anything-roadmap/shared/runtime/roadmap_reuse.py",
-    "anything-roadmap/shared/schemas/claims-registry.schema.json",
-    "anything-roadmap/shared/schemas/common.schema.json",
-    "anything-roadmap/shared/schemas/deep-final-text-freeze.schema.json",
-    "anything-roadmap/shared/schemas/deep-shard-plan.schema.json",
-    "anything-roadmap/shared/schemas/development-state.schema.json",
-    "anything-roadmap/shared/schemas/evidence-ledger.schema.json",
-    "anything-roadmap/shared/schemas/learning-architecture.schema.json",
-    "anything-roadmap/shared/schemas/learning-map.schema.json",
-    "anything-roadmap/shared/schemas/manifest.schema.json",
-    "anything-roadmap/shared/schemas/quality-policy.schema.json",
-    "anything-roadmap/shared/schemas/requirements.schema.json",
-    "anything-roadmap/shared/schemas/research-gap-register.schema.json",
-    "anything-roadmap/shared/schemas/review-report.schema.json",
-    "anything-roadmap/shared/schemas/review-request.schema.json",
-    "anything-roadmap/shared/schemas/scope-disposition.schema.json",
-    "anything-roadmap/shared/schemas/workflow-state.schema.json",
-    "anything-roadmap/shared/templates/quality-policy.deep.json",
-    "anything-roadmap/shared/templates/quality-policy.lite.json",
-    "anything-roadmap/shared/templates/quality-policy.standard.json",
-)
-
 ENTRY_SCRIPTS = (
     "build_html.py",
     "check_gate.py",
@@ -136,24 +72,36 @@ ENTRY_SCRIPTS = (
 )
 
 RUNTIME_MODULES = (
+    "calibration.py",
+    "native_review.py",
+    "samples.json",
+    "gold.json",
     "roadmap_checks.py",
     "roadmap_document.py",
     "roadmap_html.py",
+    "roadmap_markdown.py",
     "roadmap_runtime.py",
     "roadmap_reuse.py",
+    "roadmap_web_gate.py",
+    "web_evidence.py",
 )
 
 SCHEMAS = (
+    "acceptance.schema.json",
     "claims-registry.schema.json",
     "common.schema.json",
     "deep-final-text-freeze.schema.json",
     "deep-shard-plan.schema.json",
+    "degradation-confirmation.schema.json",
     "development-state.schema.json",
     "evidence-ledger.schema.json",
+    "export-verification.schema.json",
     "learning-architecture.schema.json",
+    "learning-map-metadata.schema.json",
     "learning-map.schema.json",
     "manifest.schema.json",
     "quality-policy.schema.json",
+    "render-verification.schema.json",
     "requirements.schema.json",
     "research-gap-register.schema.json",
     "review-report.schema.json",
@@ -193,6 +141,17 @@ ASSET_GROUPS = (
     ("docs/specs", SPECS),
 )
 
+# The distribution payload is an explicit inventory derived from EXPECTED_SKILLS
+# and ASSET_GROUPS so adding, renaming, or removing an asset stays single-sourced.
+EXPECTED_DISTRIBUTION_PATHS = tuple(
+    [f"{skill}/SKILL.md" for skill in sorted(EXPECTED_SKILLS)]
+    + [
+        f"anything-roadmap/{directory}/{name}"
+        for directory, names in ASSET_GROUPS
+        for name in names
+    ]
+)
+
 REQUIRED_FIELDS = ("name", "description")
 OPTIONAL_FIELDS = ("license", "compatibility", "metadata", "allowed-tools")
 ALLOWED_FIELDS = REQUIRED_FIELDS + OPTIONAL_FIELDS
@@ -203,10 +162,12 @@ CODE_SPAN = re.compile(r"`([^`\n]+)`")
 # ``confirmation.kind`` or ``common.handoff`` are field paths, not files.
 KNOWN_EXTENSIONS = {
     "cfg",
+    "html",
     "ini",
     "json",
     "lock",
     "md",
+    "mjs",
     "py",
     "sql",
     "toml",
@@ -265,7 +226,6 @@ ARTIFACT_NAMES = {
     "workflow-state.json",
 }
 
-DEV_ONLY_REFERENCES = {"docs/DEVELOPMENT-STATE.json"}
 
 RESOURCE_PREFIXES = ("scripts/", "shared/", "docs/specs/")
 
@@ -478,9 +438,6 @@ def classify_references(
 ) -> Dict[str, int]:
     counts: Dict[str, int] = {}
     for token in sorted(set(iter_references(body))):
-        if token in DEV_ONLY_REFERENCES:
-            counts["dev_only"] = counts.get("dev_only", 0) + 1
-            continue
         first = token.split("/", 1)[0]
         if token.startswith(RESOURCE_PREFIXES):
             counts["resource"] = counts.get("resource", 0) + 1
@@ -524,8 +481,8 @@ def classify_references(
             continue
         add_error(
             result,
-            "SKILL_REFERENCE_UNKNOWN: %s is not a cycle artifact, a distribution asset or a "
-            "documented development-only file" % token,
+            "SKILL_REFERENCE_UNKNOWN: %s is not a cycle artifact or a distribution asset"
+            % token,
             file="%s/SKILL.md" % skill_name,
         )
     return counts
@@ -625,8 +582,24 @@ def check_assets(result: Dict[str, Any], tool_root: Path) -> Dict[str, int]:
             )
             continue
         for name in expected:
-            if (folder / name).is_file():
+            asset = folder / name
+            if asset.is_file():
                 counts[directory] += 1
+                raw = asset.read_bytes()
+                if raw.startswith(b"\xef\xbb\xbf"):
+                    add_error(
+                        result,
+                        "SKILL_DIST_ASSET_UTF8_BOM: %s/%s must not have a UTF-8 BOM"
+                        % (directory, name),
+                        file=tool_root.name,
+                    )
+                if b"\r\n" in raw:
+                    add_error(
+                        result,
+                        "SKILL_DIST_ASSET_CRLF: %s/%s must use LF line endings"
+                        % (directory, name),
+                        file=tool_root.name,
+                    )
             else:
                 add_error(
                     result,
@@ -723,6 +696,9 @@ def check_distribution_paths(
     for path in root.rglob("*"):
         if not path.is_file():
             continue
+        rel_parts = path.relative_to(root).parts
+        if any(part in {"__pycache__", ".pytest_cache"} for part in rel_parts):
+            continue
         relative = path.relative_to(root).as_posix()
         if relative == DISTRIBUTION_MANIFEST:
             continue
@@ -812,6 +788,29 @@ def check_distribution_paths(
     }
 
 
+def valid_init_handoff(command: str) -> bool:
+    """Check the required arguments in a documented initialization example."""
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if "--" in args:
+        return False
+    for flag in ("--project", "--slug", "--title", "--requirements", "--policy"):
+        positions = [i for i, arg in enumerate(args) if arg.partition("=")[0] == flag]
+        if len(positions) != 1:
+            return False
+        index = positions[0]
+        _, separator, value = args[index].partition("=")
+        if not separator:
+            if index + 1 == len(args):
+                return False
+            value = args[index + 1]
+        if not value.strip() or value.strip().startswith("-"):
+            return False
+    return True
+
+
 def validate_skill(
     result: Dict[str, Any],
     directory: Path,
@@ -834,6 +833,12 @@ def validate_skill(
         add_error(
             result,
             "SKILL_UTF8_BOM_PRESENT: SKILL.md must be UTF-8 without a BOM",
+            file=label,
+        )
+    if b"\r\n" in raw:
+        add_error(
+            result,
+            "SKILL_CRLF_PRESENT: SKILL.md must use LF line endings",
             file=label,
         )
     try:
@@ -861,7 +866,18 @@ def validate_skill(
         add_error(result, condition, file=label, field=field or None)
     summary["front_matter_fields"] = sorted(fields)
 
-    body = text.split("\n---", 2)[-1] if text.startswith("---") else text
+    body = text.split("\n---", 1)[-1] if text.startswith("---") else text
+    if skill_name in {"anything-roadmap", "anything-roadmap-intake"}:
+        commands = re.findall(r"`python\s+scripts/init_project\.py\b([^`]*)`", body)
+        if not commands or not all(map(valid_init_handoff, commands)):
+            add_error(result, "SKILL_INIT_HANDOFF: supply --project, --slug, --title, "
+                      "--requirements and --policy once each with values", file=label)
+    if skill_name == "anything-roadmap":
+        gates = re.findall(r"`python scripts/check_gate\.py --cycle <cycle> --gate (G2(?:-R[12])?)`", body)
+        if gates != ["G2-R1", "G2-R2", "G2"]:
+            add_error(result, "SKILL_G2_HANDOFF: document G2-R1, G2-R2 and G2 in order", file=label)
+        if not re.search(r"`python scripts/check_gate\.py --cycle <cycle> --gate G3 --request-id <id>`", body):
+            add_error(result, "SKILL_G3_HANDOFF: include the cycle and review request in the G3 check", file=label)
     summary["references"] = classify_references(result, body, tool_root, skill_name)
     summary["valid"] = summary.get("valid", True) and not any(
         error.get("file") == label for error in result["errors"]
@@ -933,9 +949,9 @@ def run_validation(
         result["data"]["tool_root"] = str(tool_root)
         result["data"]["assets"] = check_assets(result, tool_root)
 
-    if mode == "distribution" and root.is_dir():
+    if mode in ("development", "distribution") and root.is_dir():
         result["data"]["distribution_manifest"] = check_distribution_paths(
-            result, root, require_manifest=require_manifest
+            result, root, require_manifest=(mode == "distribution" and require_manifest)
         )
 
     if mode == "installed" and root.is_dir():

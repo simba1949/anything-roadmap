@@ -40,8 +40,8 @@ description: 依据批准结构与已验证命题撰写 learning-map.md 正文�
 
 遵循[阶段成果复用协议](../anything-roadmap/docs/specs/01-workflow-and-state-machine.md#7-阶段成果复用协议)。主控交接当前适用的 G2 成果和受影响节点。仅重评时沿用已批准 Markdown 原始字节。正文有改动时按当前 G3 重新取得同哈希批准。
 
-1. 按结构顺序撰写：先写清学习路径与前置关系，再逐节点展开。
-2. 每个知识点写「是什么、为什么、怎么用、常见误区、练习」中真正需要的部分，不堆砌。
+1. 严格按批准架构的逐级提升主学习路径顺序撰写：先写清整体学习路径与前置衔接，再按模块顺序从基础到进阶逐节点展开，不得打乱模块顺序或跨模块穿插跳跃。
+2. 每个核心知识点围绕项目宪章覆盖「诊断、讲解、练习（含评分依据与补救路径）、迁移、复习」；可通过 `roadmap-node` 可选字段（`diagnostic_check`、`practice_tasks`、`transfer_task`、`review_checkpoints`）或正文普通子标题展开，避免堆砌空话。
 3. 命题只引用已登记且状态允许的 Claim；无证据的判断改成研究缺口或删除。
 4. 本地自检：`python scripts/validate_map.py --cycle <cycle>`、`python scripts/validate_claims.py --cycle <cycle>`。
 5. 交给编排角色冻结评审包；不要在评审期间继续改动文件。

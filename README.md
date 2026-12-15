@@ -4,10 +4,10 @@
 
 ## 安装
 
-可通过 [skills.sh](https://www.skills.sh/) 把九个 Skill 安装到你要使用的项目。以下以 Codex 为例，在目标项目目录执行，将路径换成你的 anything-roadmap 仓库路径。
+可通过 [skills.sh](https://www.skills.sh/) 把九个 Skill 安装到你要使用的项目。在目标项目目录执行：
 
 ```bash
-npx skills add /path/to/anything-roadmap --agent codex --skill '*' --copy --yes
+npx skills add https://github.com/simba1949/anything-roadmap --skill '*' --copy --yes
 ```
 
 也可以请 Agent 完成项目级安装并检查九个 Skill 是否可用。生成图谱的环境需要 Python 3.13 和 `jsonschema`。运行真实浏览器验收时，Agent 还需要 Node.js 和本机 Chromium 或 Chrome。正式 HTML 可以直接离线打开。
@@ -36,3 +36,9 @@ Agent 会在需求确认后推进。修订已有图谱时，可以直接说明�
 - [AGENTS.md](AGENTS.md) · 仓库治理、项目宪章与交付验收
 - [设计日志](docs/design-log/DESIGN-LOG-0.0.1.md) · 设计决策、流程门禁与目录演进
 - [许可证](LICENSE)
+
+## 评审保障
+
+图谱生产按档位与保证等级（Lite / Standard / Deep、`STANDARD_ASSURANCE` / `HIGH_ASSURANCE`）匹配单审、双盲或分片双盲，并由系统自动维护分类校准，无需学习者准备样本或环境。
+
+校准策略、保证等级与原生会话回查规则详见 [质量门禁与校准策略 2.0](skills/anything-roadmap/docs/specs/02-quality-gates-and-scoring.md#校准策略-20)。案例本身的独立评审和核心核验仍须逐次完成。

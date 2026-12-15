@@ -12,19 +12,15 @@ normalises the source bytes: the returned document keeps the original
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from roadmap_runtime import (
     InputError,
     TextFile,
-    add_error,
     binding_for,
     loads_strict,
-    normalize_text,
     read_text_file,
 )
 
@@ -47,6 +43,14 @@ NODE_FIELDS = (
     "evidence_ids",
     "claim_ids",
 )
+OPTIONAL_NODE_FIELDS = (
+    "selection_rationale",
+    "diagnostic_check",
+    "practice_tasks",
+    "transfer_task",
+    "review_checkpoints",
+)
+ALL_NODE_FIELDS = NODE_FIELDS + OPTIONAL_NODE_FIELDS
 NODE_TYPES = ("module", "topic", "knowledge_point")
 PRIORITIES = ("core", "supporting", "optional", "frontier", "experimental")
 FORBIDDEN_CLAIM_MARKUP = ("**", "__", "`", "](", "![", "<http", "<a ")
@@ -75,7 +79,7 @@ class Heading:
 
 @dataclass
 class BodyBlock:
-    kind: str  # paragraph | code
+    kind: str  # paragraph | code | subheading
     text: str
     info: str = ""
     line: int = 0
@@ -214,9 +218,21 @@ def parse_learning_map_text(document: TextFile, *, label: str | None = None) -> 
 
             heading = HEADING_RE.match(line)
             if heading:
-                current = None
                 title = TRAILING_HASHES_RE.sub("", heading.group(2)).strip()
-                headings.append(Heading(level=len(heading.group(1)), title=title, line=index + 1))
+                level = len(heading.group(1))
+                next_line = lines[index + 1] if index + 1 < len(lines) else ""
+                next_fence = FENCE_RE.match(next_line)
+                is_node_heading = bool(
+                    next_fence and next_fence.group(3).strip().startswith("roadmap-node")
+                )
+                if current is not None and not is_node_heading:
+                    current.body.append(
+                        BodyBlock(kind="subheading", text=title, info=str(level), line=index + 1)
+                    )
+                    index += 1
+                    continue
+                current = None
+                headings.append(Heading(level=level, title=title, line=index + 1))
                 last_heading_line = index
                 index += 1
                 continue
@@ -281,7 +297,7 @@ def parse_learning_map_text(document: TextFile, *, label: str | None = None) -> 
                     fail=fail,
                 )
                 if entry is not None:
-                    node_id = entry.node.get("id")
+                    node_id = entry.node["id"]
                     if node_id in seen_node_ids:
                         fail("NODE_DUPLICATE", node_id=node_id)
                     seen_node_ids.add(node_id)
@@ -329,7 +345,7 @@ def _parse_node_block(content: str, *, heading_line: int, block_line: int, fail)
         fail("NODE_BLOCK_NOT_OBJECT")
         return None
     missing = [name for name in NODE_FIELDS if name not in value]
-    extra = sorted(set(value) - set(NODE_FIELDS))
+    extra = sorted(set(value) - set(ALL_NODE_FIELDS))
     if missing:
         fail("NODE_BLOCK_MISSING_FIELDS: %s" % ", ".join(missing), node_id=str(value.get("id")))
     if extra:
@@ -417,7 +433,7 @@ def structure_order_errors(document: MapDocument) -> list[dict]:
     level_of: dict[str, int] = {}
     for entry in document.nodes:
         node = entry.node
-        node_id = node.get("id")
+        node_id = node["id"]
         parent = node.get("parent_id")
         level = entry.heading.level
         level_of[node_id] = level

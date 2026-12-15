@@ -18,7 +18,7 @@ import hashlib
 import shutil
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_SOURCE = REPO_ROOT / "skills"
@@ -45,7 +45,6 @@ from roadmap_runtime import (  # noqa: E402
 from validate_skill_dist import (  # noqa: E402
     EXPECTED_SKILLS,
     run_validation,
-    validate_skill,
 )
 
 ORCHESTRATOR = "anything-roadmap"
@@ -55,7 +54,7 @@ GENERATOR_ID = "anything-roadmap/skill-dist v2"
 SKIP_NAMES = {"__pycache__", ".pytest_cache"}
 
 
-def available_skills(result: Dict[str, object]) -> List[str]:
+def available_skills(result: Dict[str, Any]) -> List[str]:
     """Return the skill directories present in the repository source tree."""
 
     if not SKILL_SOURCE.is_dir():
@@ -101,7 +100,7 @@ def iter_files(root: Path) -> List[Path]:
     return files
 
 
-def build(result: Dict[str, object], out: Path, clean: bool) -> None:
+def build(result: Dict[str, Any], out: Path, clean: bool) -> None:
     skills = available_skills(result)
     if result["errors"]:
         return
@@ -123,6 +122,41 @@ def build(result: Dict[str, object], out: Path, clean: bool) -> None:
             )
         return
 
+    repo_root = REPO_ROOT.resolve()
+    temp_root = (repo_root / "temp").resolve()
+    resolved_out = out.resolve()
+    protected_dirs = [
+        SKILL_SOURCE.resolve(),
+        (repo_root / "scripts").resolve(),
+        (repo_root / "docs").resolve(),
+        (repo_root / "examples").resolve(),
+        (repo_root / "tests").resolve(),
+        (repo_root / ".git").resolve(),
+    ]
+    unsafe_reason: Optional[str] = None
+    if resolved_out == repo_root or resolved_out in repo_root.parents:
+        unsafe_reason = "SKILL_DIST_UNSAFE_OUTPUT: %s overlaps repository root %s" % (resolved_out, repo_root)
+    if unsafe_reason is None:
+        for protected in protected_dirs:
+            if resolved_out == protected or resolved_out in protected.parents or protected in resolved_out.parents:
+                unsafe_reason = "SKILL_DIST_UNSAFE_OUTPUT: %s overlaps protected path %s" % (resolved_out, protected)
+                break
+    if unsafe_reason is None and repo_root in resolved_out.parents:
+        if resolved_out == temp_root or temp_root not in resolved_out.parents:
+            unsafe_reason = (
+                "SKILL_DIST_UNSAFE_OUTPUT: repository outputs must stay inside %s (got %s)"
+                % (temp_root, resolved_out)
+            )
+    if unsafe_reason is not None:
+        add_error(result, unsafe_reason, file=str(out))
+        return
+    if out.exists() and not out.is_dir():
+        add_error(
+            result,
+            "SKILL_DIST_INVALID_OUTPUT: %s exists and is not a directory" % out,
+            file=str(out),
+        )
+        return
     if out.exists() and any(out.iterdir()):
         if not clean:
             add_error(
@@ -134,7 +168,7 @@ def build(result: Dict[str, object], out: Path, clean: bool) -> None:
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
 
-    files: List[Dict[str, object]] = []
+    files: List[Dict[str, Any]] = []
     total_bytes = 0
     for source_file in iter_files(SKILL_SOURCE):
         relative = source_file.relative_to(SKILL_SOURCE).as_posix()
@@ -146,9 +180,8 @@ def build(result: Dict[str, object], out: Path, clean: bool) -> None:
         files.append({"path": relative, "sha256": digest, "bytes": size})
         total_bytes += size
 
-    manifest_skills: List[Dict[str, object]] = []
+    manifest_skills: List[Dict[str, Any]] = []
     for name in skills:
-        source_dir = SKILL_SOURCE / name
         copied_skill = out / name / "SKILL.md"
         manifest_skills.append(
             {
@@ -246,6 +279,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     output = Path(args.output) if args.output else None
     try:
         out = Path(args.out).resolve()
+        if output is not None:
+            resolved_output = output.resolve()
+            resolved_skills = SKILL_SOURCE.resolve()
+            if (
+                resolved_output == out
+                or out in resolved_output.parents
+                or resolved_output == resolved_skills
+                or resolved_skills in resolved_output.parents
+            ):
+                add_error(
+                    result,
+                    "SKILL_DIST_UNSAFE_REPORT_PATH: --output %s must not be inside --out or skills/"
+                    % output,
+                    file=str(output),
+                )
+                return finish(result, output=None)
         bind_input(result, "skills_source", SKILL_SOURCE)
         build(result, out, args.clean)
         return finish(result, output=output)

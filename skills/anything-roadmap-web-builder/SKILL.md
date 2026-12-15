@@ -21,9 +21,9 @@ description: 把 G3 通过的 learning-map.md 构建成自包含的离线知识�
 
 ## 输出
 
-- `<发布版本根目录>/<案例名称>系统化学习图谱.html`：无远程资源的单文件页面，与 `06-web/` 同级；这是唯一交付位置，`06-web/` 只保留构建元数据。案例名称取冻结需求标题在首个分隔符之前的前缀（如 `HTTP 缓存机制`）。
+- `<发布版本根目录>/<案例名称>系统化学习图谱.html`：无远程资源的单文件页面，与 `06-web/` 同级，是唯一正式交付与验收位置（`06-web/` 存放构建元数据，可保留原始副本但不得替代正式交付）。案例名称取冻结需求标题在首个分隔符之前的前缀（如 `HTTP 缓存机制`）。
 - `06-web/learning-map.metadata.json`：需求/架构/正文/HTML 四键哈希、`html_path`/`html_location`、评审状态、节点与 Claim 数、构建时间；sidecar 记录正式文件的相对路径（`html_path`）、`html_location="release-root"`，其中的 `html_sha256`/`html_bytes` 必须是正式文件的真实字节。
-- 页面含独立首页和学习工作台，默认采用深色主题并支持切换浅色主题。首页展示知识主线预览，主按钮打开工作台并默认仅显示领域全景（不纵向堆叠学习内容或学习路径）。工作台右侧一次只显示领域全景、学习路径、依赖关系或当前节点，左侧入口负责切换；「学习路径」不提供下拉展开子菜单，模块目录展开直属主题或直属知识点，切回一级视图时清除原模块选中与展开态。两种页面视图均可导出和切换主题。
+- 页面视觉布局、主题切换、工作台单面板路由与导航交互以 [学习图谱页面设计](../anything-roadmap/docs/specs/10-learning-map-page-design.md) 为唯一规范。
 - 构建记录：输入与输出的哈希绑定。
 
 ## 不可违背
@@ -35,7 +35,7 @@ description: 把 G3 通过的 learning-map.md 构建成自包含的离线知识�
 5. Markdown 原文以非执行数据内嵌（Base64），导出直接还原字节；不得从 DOM 重新拼装、不得在下载时重格式化。
 6. 安全：默认禁用原始 HTML；链接协议仅 https/http/mailto；禁止 `innerHTML` 注入、事件属性、危险 SVG、远程 CDN、`javascript:`；原始 `</script>` 不能逃出数据载体；CSP 以响应头为准，meta CSP 不能提供 `frame-ancestors`。
 7. 不写 `manifest.json`、不推进 `workflow-state.json`；构建成功不等于发布。
-8. 依赖图成环时报错并给出文本替代，不生成假路径。
+8. 依赖图成环时报错并给出文本替代，不生成假路径；H08 推荐学习路径必须沿单一路径按批准大纲的模块顺序逐级推进，同一模块内节点连续完整学完，禁止学习模块前后颠倒或跨模块穿插。
 9. 模块、主题、知识点、顶层节点、统计、阶段和案例必须从批准输入投影；不得写死领域规模、固定层级、伪造模块或补造空节点。右侧可以一次只显示当前面板，每个 `article[data-node-id]` 都必须能从左侧入口、路径、搜索或深链接到达。
 10. 本地“已学”标记必须明确为个人浏览器记录，不得显示成掌握、Claim 验证或 G4 通过。详情弹框关闭后焦点返回触发控件，搜索和深链接进入时展开所属层级。
 11. 仅从已确认需求的 `web_exports` 启用 MasterPath 和知识库资料。按 [导出合同](../anything-roadmap/docs/specs/07-html-build-and-export.md#按需派生导出) 从批准输入生成文件。缺少指定知识点或正文切片时报告 ID 并拒绝构建。H11 仍按原文字节合同独立校验。
@@ -44,7 +44,7 @@ description: 把 G3 通过的 learning-map.md 构建成自包含的离线知识�
 
 遵循[阶段成果复用协议](../anything-roadmap/docs/specs/01-workflow-and-state-machine.md#7-阶段成果复用协议)。重建时直接使用主控交接并经 G3 重验的 Markdown。主控接受仅重验指令时，保留现有正式 HTML，由 Validator 重新执行验收。
 
-1. 按 [学习图谱页面设计](../anything-roadmap/docs/specs/10-learning-map-page-design.md) 实现默认深色主题与浅色切换、垂直平衡首页（实体主按钮、分层统计栏与知识主线卡片）、`100dvh` 贴底工作台、无空位双列领域全景网格、右侧单内容区与统一栏宽、一级视图切换（学习路径无下拉子菜单、切回清除模块选中与展开态）、模块直属子节点切换及稳定的目录选中态。核对批准结构中的实际层级、可选视图和导出范围。
+1. 按 [学习图谱页面设计](../anything-roadmap/docs/specs/10-learning-map-page-design.md) 核对批准结构中的实际层级、可选视图、主题与工作台交互合同。
 2. `python scripts/build_html.py --cycle <cycle> --request-id <id>`；被拒绝时先修门禁问题，不改构建参数绕过。
 3. 构建后运行 `python scripts/verify_render.py --cycle <cycle>` 与 `python scripts/verify_export.py --cycle <cycle>`。涉及首页、主题、视图切换或目录布局时，在 `temp/` 下建立隔离副本并用 [导航浏览器回归](../anything-roadmap/docs/specs/10-learning-map-page-design.md#导航浏览器回归) 自验正式 HTML（禁止使用 `tmp/`）。
 4. 覆盖阈值默认 0.98（取策略 `html_text_coverage_threshold`），缺失文本必须补齐而不是调低阈值。

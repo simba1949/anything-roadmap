@@ -15,30 +15,50 @@ import base64
 import binascii
 import hashlib
 import html as html_lib
-import ipaddress
 import json
 import re
 import sys
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared" / "runtime"))
 
+from web_evidence import browser_problem, learning_path_order_errors  # noqa: E402
 from roadmap_checks import (  # noqa: E402
     DEFAULT_RENDER_REPORT,
+    frozen_release_reason,
     load_cycle,
     resolve_html_path,
     sidecar_html_path,
     verification_report_path,
 )
-from roadmap_html import _safe_filename as safe_payload_filename  # noqa: E402
+from roadmap_html import (  # noqa: E402
+    CSP as EXPECTED_CSP,
+    HISTORICAL_RUNTIME_SCRIPT_HASHES,
+    LEGACY_CSP,
+    LEGACY_RUNTIME_SCRIPT_SHA256,
+    SCRIPT as BUILDER_SCRIPT,
+    _safe_filename as safe_payload_filename,
+    csp_for_script_hex,
+)
+from roadmap_markdown import (  # noqa: E402
+    collect_table_blocks,
+    count_inline_markdown,
+    inline_visible_text,
+    security_normalize,
+    split_table_row,
+    is_table_separator,
+    unsafe_url_reason,
+)
 from roadmap_runtime import (  # noqa: E402
+    BROWSER_FEATURES,
+    FEATURES,
     MALFORMED_INPUT_EXCEPTIONS,
     RoadmapError,
+    STATIC_FEATURES,
     add_cycle_arguments,
     add_error,
     add_warning,
@@ -53,17 +73,10 @@ from roadmap_runtime import (  # noqa: E402
     now_iso,
     read_json_strict,
     sha256_file,
+    valid_checked_at,
 )
 
-FEATURES = ("H01", "H02", "H03", "H04", "H05", "H06", "H07", "H08", "H09", "H10", "H11")
-STATIC_FEATURES = ("H01", "H02", "H03", "H04", "H05", "H08", "H09", "H11")
-BROWSER_FEATURES = ("H06", "H07", "H10")
-REQUIRED_VIEWPORTS = ("1440x900", "1024x768", "390x844")
 VALID_FEATURE_VALUES = {"PASS", "FAIL", "NOT_EXECUTED", "NOT_APPLICABLE"}
-EXPECTED_CSP = (
-    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
-    "script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
 FORBIDDEN_ELEMENTS = ("iframe", "object", "embed", "base", "form")
 CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 CSS_IMPORT = re.compile(r"@import\b", re.IGNORECASE)
@@ -71,22 +84,12 @@ CSS_REMOTE = re.compile(r"(?:https?:|//)", re.IGNORECASE)
 CSS_JAVASCRIPT = re.compile(r"javascript:", re.IGNORECASE)
 CSS_URL_FUNCTION = re.compile(r"(?:url|image-set|-webkit-image-set)\s*\(", re.IGNORECASE)
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \n\r\t\f])?|([^\r\n\f0-9a-fA-F]))")
-ANCHOR_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 META_REFRESH_CONTENT = re.compile(
     r"^(?:\d+(?:\.\d+)?(?:;|$)|;?url=)",
     re.IGNORECASE,
 )
-INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-STRONG = re.compile(r"\*\*(.+?)\*\*")
-MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)")
-INLINE_MARKDOWN = re.compile(
-    r"(?P<code>(?<!`)`(?P<code_text>[^`\n]+)`(?!`))|"
-    r"(?P<link>(?<!!)\[(?P<link_label>[^\]\n]+)\]\((?P<link_target>(?:[^()\n]|\([^()\n]*\))+)\))|"
-    r"(?P<strong>\*\*(?P<strong_text>(?=\S).+?(?<=\S))\*\*)"
-)
 LIST_PREFIX = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
 BLOCKQUOTE_PREFIX = re.compile(r"^(?:>\s*)+")
-TABLE_SEPARATOR_CELL = re.compile(r"^:?-{3,}:?$")
 HIDDEN_STYLE = re.compile(r"(?:^|;)\s*(?:display|visibility)\s*:\s*(?:none|hidden)", re.IGNORECASE)
 VOID_ELEMENTS = {
     "area",
@@ -143,15 +146,16 @@ URL_ATTRIBUTES = frozenset(
 DYNAMIC_SVG_ELEMENTS = frozenset({"animate", "animatemotion", "animatetransform", "set"})
 DYNAMIC_SVG_ATTRIBUTES = frozenset({"attributename", "by", "from", "to", "values"})
 META_NAVIGATION_TYPES = frozenset({"location", "refresh"})
-LEGACY_RUNTIME_SCRIPT_SHA256 = "881D2A28FD00F6433E6616A0F55A4478132AB2E2AAE6F0960D1123CCE7D9D5C9"
-RUNTIME_SCRIPT_SHA256 = "E146B6DE3CC4B1F09E5914D065D2F50F7CED75B3FE44595D5C81393D045E196F"
-EXPORT_RUNTIME_HASHES = frozenset({
-    "C0AA252580057E962885E473E670413CB8E6B541D636C53522DA019AB81CD1F5",
-    "6AF580AD555621C3650AFB2DA43FA4ECD4AB57D52F8F05F29C519CA651A7E0AE",
-    "EEB32F5C6137570F586C286C0E1C63301FA62BFED613EB77E9C1F1E335B9CAC2",
-    "315DC9E97EE9A51A13A5E1CD0B62DE97DD03F2419754ACDF830E2A77A1512138",
-    RUNTIME_SCRIPT_SHA256,
-})
+RUNTIME_SCRIPT_SHA256 = hashlib.sha256(BUILDER_SCRIPT.encode("utf-8")).hexdigest().upper()
+EXPORT_RUNTIME_HASHES = frozenset(HISTORICAL_RUNTIME_SCRIPT_HASHES | {RUNTIME_SCRIPT_SHA256})
+
+
+_csp_for_script_hex = csp_for_script_hex
+
+
+ACCEPTED_HISTORICAL_CSPS = frozenset(
+    {EXPECTED_CSP, LEGACY_CSP} | {_csp_for_script_hex(h) for h in EXPORT_RUNTIME_HASHES}
+)
 PAYLOAD_KEYS = frozenset({"bytes", "data", "encoding", "filename", "sha256"})
 
 
@@ -167,24 +171,6 @@ class ScriptRecord:
         return "".join(self.parts)
 
 
-def security_normalize(value: object) -> str:
-    """Decode nested encodings, then remove characters browsers ignore in URLs."""
-    current = str(value)
-    for _ in range(8):
-        previous = current
-        current = html_lib.unescape(current)
-        current = unicodedata.normalize("NFKC", current)
-        current = unquote(current, errors="replace")
-        if current == previous:
-            break
-    cleaned = [
-        character
-        for character in current
-        if not character.isspace() and not unicodedata.category(character).startswith("C")
-    ]
-    return "".join(cleaned).replace("\\", "/")
-
-
 def url_candidates(attribute_name: str, value: str) -> list[str]:
     if attribute_name in {"archive", "attributionsrc", "ping"}:
         return [item for item in re.split(r"[\s,]+", value.strip()) if item]
@@ -196,29 +182,6 @@ def url_candidates(attribute_name: str, value: str) -> list[str]:
         if stripped:
             candidates.append(stripped.split(maxsplit=1)[0])
     return candidates
-
-
-def unsafe_url_reason(value: str, *, allow_https: bool) -> str | None:
-    compact = security_normalize(value)
-    if compact.startswith("//"):
-        return "remote"
-    scheme_match = ANCHOR_SCHEME.match(compact)
-    if scheme_match is None:
-        return None
-    scheme = scheme_match.group(0)[:-1].lower()
-    if allow_https and scheme == "https":
-        try:
-            parsed = urlsplit(compact)
-            hostname = parsed.hostname
-            parsed.port
-        except ValueError:
-            return "invalid-https"
-        if parsed.scheme.lower() == "https" and valid_https_host(hostname):
-            return None
-        return "invalid-https"
-    if scheme in {"http", "https"}:
-        return "remote"
-    return "javascript-scheme" if scheme == "javascript" else "unsafe-scheme"
 
 
 def attribute_local_name(name: str) -> str:
@@ -261,40 +224,6 @@ def css_security_violations(value: str) -> set[str]:
     return violations
 
 
-def valid_https_host(hostname: str | None) -> bool:
-    if not hostname:
-        return False
-    try:
-        ipaddress.ip_address(hostname)
-        return True
-    except ValueError:
-        pass
-    try:
-        ascii_host = hostname.rstrip(".").encode("idna").decode("ascii")
-    except UnicodeError:
-        return False
-    if not ascii_host:
-        return False
-    return all(
-        len(label) <= 63
-        and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label, re.IGNORECASE)
-        for label in ascii_host.split(".")
-    )
-
-
-def valid_checked_at(value: object) -> bool:
-    if not isinstance(value, str) or not value.strip():
-        return False
-    normalized = value.strip()
-    if normalized.endswith("Z"):
-        normalized = normalized[:-1] + "+00:00"
-    try:
-        datetime.fromisoformat(normalized)
-    except ValueError:
-        return False
-    return True
-
-
 def has_class(attributes: dict, name: str) -> bool:
     value = attributes.get("class")
     return isinstance(value, str) and name in value.split()
@@ -304,56 +233,11 @@ def empty_markdown_counts() -> dict[str, int]:
     return {key: 0 for key in MARKDOWN_COUNT_KEYS}
 
 
-def split_table_row(value: str) -> list[str] | None:
-    stripped = value.strip()
-    if len(stripped) < 2 or not stripped.startswith("|") or not stripped.endswith("|"):
-        return None
-    cells: list[str] = []
-    current: list[str] = []
-    in_code = False
-    escaped = False
-    for character in stripped[1:-1]:
-        if escaped:
-            current.append(character)
-            escaped = False
-        elif character == "\\":
-            escaped = True
-            current.append(character)
-        elif character == "`":
-            in_code = not in_code
-            current.append(character)
-        elif character == "|" and not in_code:
-            cells.append("".join(current).strip())
-            current = []
-        else:
-            current.append(character)
-    cells.append("".join(current).strip())
-    return cells
-
-
-def is_table_separator(cells: list[str]) -> bool:
-    return bool(cells) and all(TABLE_SEPARATOR_CELL.fullmatch(cell.strip()) for cell in cells)
-
-
-def inline_visible_text(value: str) -> str:
-    parts: list[str] = []
-    position = 0
-    for match in INLINE_MARKDOWN.finditer(value):
-        parts.append(value[position : match.start()])
-        if match.group("code") is not None:
-            parts.append(match.group("code_text"))
-        elif match.group("link") is not None:
-            parts.append(inline_visible_text(match.group("link_label")))
-        else:
-            parts.append(inline_visible_text(match.group("strong_text")))
-        position = match.end()
-    parts.append(value[position:])
-    return "".join(parts)
-
-
 def markdown_block_visible_text(value: str, *, kind: str) -> tuple[str, bool]:
     if kind == "code":
         return value, False
+    if kind == "subheading":
+        return inline_visible_text(value.strip()), False
     stripped = value.strip()
     stripped = BLOCKQUOTE_PREFIX.sub("", stripped, count=1)
     stripped = LIST_PREFIX.sub("", stripped, count=1)
@@ -370,20 +254,32 @@ def source_markdown_counts(document) -> dict[str, dict[str, int]]:
     for entry in document.nodes:
         node_id = str(entry.node.get("id"))
         counts = empty_markdown_counts()
-        for block in entry.body:
+        blocks = entry.body
+        index = 0
+        while index < len(blocks):
+            block = blocks[index]
             if block.kind == "code":
+                index += 1
                 continue
             value = block.text.strip()
-            value = BLOCKQUOTE_PREFIX.sub("", value, count=1)
-            value = LIST_PREFIX.sub("", value, count=1)
-            cells = split_table_row(value)
-            if cells is not None and is_table_separator(cells):
+            collected = collect_table_blocks(blocks, index)
+            if collected is not None:
+                table_rows, next_index = collected
                 counts["tables"] += 1
+                for row in table_rows:
+                    for cell in row:
+                        cell_counts = count_inline_markdown(cell)
+                        for k in ("strong", "links", "inline_code"):
+                            counts[k] += cell_counts[k]
+                index = next_index
                 continue
-            counts["inline_code"] += len(INLINE_CODE.findall(value))
-            text_without_code = INLINE_CODE.sub("", value)
-            counts["strong"] += len(STRONG.findall(text_without_code))
-            counts["links"] += len(MARKDOWN_LINK.findall(text_without_code))
+            if block.kind != "subheading":
+                value = BLOCKQUOTE_PREFIX.sub("", value, count=1)
+                value = LIST_PREFIX.sub("", value, count=1)
+            line_counts = count_inline_markdown(value)
+            for k in ("strong", "links", "inline_code"):
+                counts[k] += line_counts[k]
+            index += 1
         by_node[node_id] = counts
     return by_node
 
@@ -404,7 +300,9 @@ class PageParser(HTMLParser):
         self.node_counts: dict[str, int] = {}
         self.node_types: dict[str, str] = {}
         self.claims: list[tuple[str, str]] = []
+        self.claim_containers: list[tuple[str, str | None, str | None]] = []
         self.claim_counts: dict[str, int] = {}
+        self.claim_text: dict[str, list[str]] = {}
         self.edges: list[tuple[str, str]] = []
         self.ids: set[str] = set()
         self.text: list[str] = []
@@ -425,6 +323,7 @@ class PageParser(HTMLParser):
         self.url_violations: list[tuple[str, str, str]] = []
         self.viewport = False
         self.path_count: int | None = None
+        self.path_order: list[str] = []
         self.node_hidden: dict[str, bool] = {}
         self._article_depth = 0
         self._current_node: str | None = None
@@ -432,13 +331,14 @@ class PageParser(HTMLParser):
         self._in_style = False
         self._hidden_depth = 0
         self._node_body_depth = 0
-        self._data_text_depth = 0
         self._pre_depth = 0
+        self._path_list_depth = 0
+        self._claim_stack: list[str] = []
         # Every open element in document order with the flag "this tag itself
         # hides content".  A name-only list cannot tell an inner plain
         # ``<div></div>`` apart from the outer ``<div hidden>`` it sits in, so
         # the outer hidden state would end too early.
-        self._open_elements: list[tuple[str, bool, bool, bool, bool]] = []
+        self._open_elements: list[tuple[str, bool, bool, str | None, bool, bool]] = []
 
     @staticmethod
     def _hidden_by_markup(tag: str, attributes: dict) -> bool:
@@ -527,9 +427,9 @@ class PageParser(HTMLParser):
                 continue
             allow_https = tag == "a" and attribute_name == "href"
             for candidate in url_candidates(attribute_name, str(raw_value)):
-                reason = unsafe_url_reason(candidate, allow_https=allow_https)
-                if reason is not None:
-                    self.url_violations.append((tag, attribute_name, reason))
+                url_reason = unsafe_url_reason(candidate, allow_https=allow_https)
+                if url_reason is not None:
+                    self.url_violations.append((tag, attribute_name, url_reason))
         if tag == "article" and "data-node-id" in attributes and has_class(attributes, "node"):
             node_id = str(attributes["data-node-id"])
             self.node_order.append(node_id)
@@ -547,15 +447,9 @@ class PageParser(HTMLParser):
             self.node_body_present.add(str(self._current_node))
         inside_body = self._node_body_depth > 0 or own_body
         visible = not hidden and self._hidden_depth == 0 and tag not in {"style", "script"}
-        own_data_text = False
         data_text = attributes.get("data-text")
-        if self._current_node is not None and data_text is not None and visible:
-            data_value = str(data_text)
-            self.node_text.setdefault(self._current_node, []).append(data_value)
-            if inside_body:
-                self.node_body_text.setdefault(self._current_node, []).append(data_value)
-                self.node_body_data_text.setdefault(self._current_node, []).append(data_value)
-            own_data_text = self._data_text_depth == 0 and tag not in VOID_ELEMENTS
+        if self._current_node is not None and data_text is not None and inside_body:
+            self.node_body_data_text.setdefault(self._current_node, []).append(str(data_text))
         if self._current_node is not None and inside_body and visible:
             counts = self.node_markdown_counts.setdefault(
                 self._current_node, empty_markdown_counts()
@@ -568,12 +462,28 @@ class PageParser(HTMLParser):
                 counts["links"] += 1
             elif tag == "code" and self._pre_depth == 0:
                 counts["inline_code"] += 1
+        own_claim_id: str | None = None
         if "data-claim-id" in attributes:
             claim_id = str(attributes["data-claim-id"])
-            self.claims.append((claim_id, str(attributes.get("data-node-id"))))
+            declared_node_id = attributes.get("data-node-id")
+            self.claims.append((claim_id, str(declared_node_id)))
+            self.claim_containers.append(
+                (
+                    claim_id,
+                    None if declared_node_id is None else str(declared_node_id),
+                    self._current_node,
+                )
+            )
             self.claim_counts[claim_id] = self.claim_counts.get(claim_id, 0) + 1
+            if tag == "li" and visible and tag not in VOID_ELEMENTS:
+                own_claim_id = claim_id
+                self.claim_text.setdefault(claim_id, [])
         if "data-source" in attributes and "data-target" in attributes:
             self.edges.append((str(attributes["data-source"]), str(attributes["data-target"])))
+        own_path_list = attributes.get("id") == "learning-path-list"
+        inside_path_list = self._path_list_depth > 0 or own_path_list
+        if "data-path-node-id" in attributes and inside_path_list and visible:
+            self.path_order.append(str(attributes["data-path-node-id"]))
         if "id" in attributes:
             self.ids.add(str(attributes["id"]))
             if attributes["id"] == "learning-path-list" and "data-node-count" in attributes:
@@ -583,15 +493,17 @@ class PageParser(HTMLParser):
                     self.path_count = None
         if tag not in VOID_ELEMENTS:
             own_pre = tag == "pre"
-            self._open_elements.append((tag, own_hidden, own_body, own_data_text, own_pre))
+            self._open_elements.append((tag, own_hidden, own_body, own_claim_id, own_pre, own_path_list))
             if own_hidden:
                 self._hidden_depth += 1
             if own_body:
                 self._node_body_depth += 1
-            if own_data_text:
-                self._data_text_depth += 1
+            if own_claim_id is not None:
+                self._claim_stack.append(own_claim_id)
             if own_pre:
                 self._pre_depth += 1
+            if own_path_list:
+                self._path_list_depth += 1
 
     def _close_element(self, tag: str) -> None:
         """Close the innermost open element named ``tag``.
@@ -608,15 +520,17 @@ class PageParser(HTMLParser):
         else:
             return
         while len(self._open_elements) > position:
-            _, own_hidden, own_body, own_data_text, own_pre = self._open_elements.pop()
+            _, own_hidden, own_body, own_claim_id, own_pre, own_path_list = self._open_elements.pop()
             if own_hidden:
                 self._hidden_depth -= 1
             if own_body:
                 self._node_body_depth -= 1
-            if own_data_text:
-                self._data_text_depth -= 1
+            if own_claim_id is not None and self._claim_stack and self._claim_stack[-1] == own_claim_id:
+                self._claim_stack.pop()
             if own_pre:
                 self._pre_depth -= 1
+            if own_path_list:
+                self._path_list_depth -= 1
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "style":
@@ -641,9 +555,11 @@ class PageParser(HTMLParser):
             return
         else:
             self.text.append(data)
+            if self._claim_stack:
+                self.claim_text.setdefault(self._claim_stack[-1], []).append(data)
             if self._current_node is not None:
                 self.node_text.setdefault(self._current_node, []).append(data)
-                if self._node_body_depth > 0 and self._data_text_depth == 0:
+                if self._node_body_depth > 0:
                     self.node_body_text.setdefault(self._current_node, []).append(data)
 
 
@@ -653,8 +569,22 @@ def expected_payload_filename(document, requirements: dict) -> str:
     return "%s.md" % safe_payload_filename(title)
 
 
+def _expected_csps_for_runtime(runtime_hash: str | None, *, legacy_compat: bool) -> tuple[str, ...]:
+    if not legacy_compat:
+        return (EXPECTED_CSP,)
+    if runtime_hash == LEGACY_RUNTIME_SCRIPT_SHA256:
+        return (LEGACY_CSP, _csp_for_script_hex(LEGACY_RUNTIME_SCRIPT_SHA256))
+    if runtime_hash in EXPORT_RUNTIME_HASHES:
+        return (_csp_for_script_hex(runtime_hash),)
+    return (EXPECTED_CSP,)
+
+
 def validate_scripts(
-    parser: PageParser, document, requirements: dict
+    parser: PageParser,
+    document,
+    requirements: dict,
+    *,
+    legacy_compat: bool = False,
 ) -> list[tuple[str, str]]:
     findings: list[tuple[str, str]] = []
     if parser.stray_script_end_count:
@@ -708,8 +638,13 @@ def validate_scripts(
     has_derived_exports = False
     if runtime is not None:
         runtime_hash = hashlib.sha256(runtime.content.encode("utf-8")).hexdigest().upper()
-        has_derived_exports = runtime_hash in EXPORT_RUNTIME_HASHES
-        if not has_derived_exports and runtime_hash != LEGACY_RUNTIME_SCRIPT_SHA256:
+        if legacy_compat:
+            has_derived_exports = runtime_hash in EXPORT_RUNTIME_HASHES
+            allowed_hashes = set(EXPORT_RUNTIME_HASHES) | {LEGACY_RUNTIME_SCRIPT_SHA256}
+        else:
+            has_derived_exports = runtime_hash == RUNTIME_SCRIPT_SHA256
+            allowed_hashes = {RUNTIME_SCRIPT_SHA256}
+        if runtime_hash not in allowed_hashes:
             findings.append(
                 (
                     "RENDER_RUNTIME_SCRIPT_DIFFERS",
@@ -836,7 +771,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = new_result("RENDER_VERIFIED")
         cycle = load_cycle(cycle_argument(args))
-        resolved_html, _ = resolve_html_path(cycle)
+        resolved_html, historical = resolve_html_path(cycle)
+        legacy_compat = historical or (frozen_release_reason(cycle) is not None)
         html_path = resolved_html
         html_label = sidecar_html_path(cycle, html_path)
         if args.html is not None and args.html.resolve() != resolved_html.resolve():
@@ -852,6 +788,7 @@ def main(argv: list[str] | None = None) -> int:
         if report_problem is not None:
             add_error(result, report_problem, file=html_label)
             return finish(result, output=args.output, code="RENDER_FAILED")
+        assert report_path is not None
         if external_report:
             add_warning(
                 result,
@@ -861,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
         report: dict = {
             "schema_version": "1.0",
             "checked_at": now_iso(),
-            "html": html_path.as_posix(),
+            "html": html_label,
             "features": {},
             "errors": [],
             "execution": "STATIC_CONTRACT",
@@ -882,7 +819,7 @@ def main(argv: list[str] | None = None) -> int:
         requirements = cycle.json.get("requirements") or {}
         claims = list(document.claims) if document else []
         node_ids = [str(node.get("id")) for node in architecture]
-        for condition, detail in validate_scripts(parser, document, requirements):
+        for condition, detail in validate_scripts(parser, document, requirements, legacy_compat=legacy_compat):
             add_error(result, "%s: %s" % (condition, detail), file=html_label)
         page_text = normalize_text("".join(parser.text))
         policy = cycle.json.get("policy") or {}
@@ -910,12 +847,26 @@ def main(argv: list[str] | None = None) -> int:
                 add_error(result, "RENDER_CLAIM_MISSING: %s" % claim.claim_id, file=html_label, claim_id=claim.claim_id)
             elif count > 1:
                 add_error(result, "RENDER_CLAIM_DUPLICATE: %s" % claim.claim_id, file=html_label, claim_id=claim.claim_id)
-            if normalize_text(claim.text) not in page_text:
+            claim_visible = normalize_text("".join(parser.claim_text.get(claim.claim_id, [])))
+            if normalize_text(claim.text) not in claim_visible:
                 add_error(result, "RENDER_CLAIM_TEXT_MISSING: %s" % claim.claim_id, file=html_label, claim_id=claim.claim_id)
-        for claim_id, node_id in parser.claims:
-            expected = next((claim.node_id for claim in claims if claim.claim_id == claim_id), None)
-            if expected is not None and expected != node_id:
+        expected_claim_nodes = {claim.claim_id: claim.node_id for claim in claims}
+        for claim_id, declared_node_id, container_node_id in parser.claim_containers:
+            expected = expected_claim_nodes.get(claim_id)
+            if expected is not None and expected != declared_node_id:
                 add_error(result, "RENDER_CLAIM_NODE_DIFFERS: %s" % claim_id, file=html_label, claim_id=claim_id)
+            if (
+                container_node_id is None
+                or container_node_id != declared_node_id
+                or (expected is not None and container_node_id != expected)
+            ):
+                add_error(
+                    result,
+                    "RENDER_CLAIM_CONTAINER_MISMATCH: %s placed in %r (expected %r)"
+                    % (claim_id, container_node_id, expected or declared_node_id),
+                    file=html_label,
+                    claim_id=claim_id,
+                )
         expected_edges = {(str(node.get("id")), str(target)) for node in architecture for target in (node.get("prerequisites") or [])}
         missing_edges = sorted(expected_edges - set(parser.edges))
         extra_edges = sorted(set(parser.edges) - expected_edges)
@@ -978,6 +929,14 @@ def main(argv: list[str] | None = None) -> int:
         report["body_blocks_checked"] = checked_blocks
         report["body_blocks_ignored"] = ignored_blocks
         report["body_blocks_missing"] = missing_blocks
+        for node_id, values in sorted(parser.node_body_data_text.items()):
+            if any(v.strip() for v in values):
+                add_error(
+                    result,
+                    "RENDER_DATA_TEXT_SHELL: %s relies on data-text inside node-body" % node_id,
+                    file=html_label,
+                    node_id=node_id,
+                )
         source_counts_by_node = source_markdown_counts(document) if document is not None else {}
         actual_counts_by_node = {
             node_id: parser.node_markdown_counts.get(node_id, empty_markdown_counts())
@@ -1030,11 +989,25 @@ def main(argv: list[str] | None = None) -> int:
                 "RENDER_PATH_COUNT_DIFFERS: %r != %d" % (parser.path_count, len(node_ids)),
                 file=html_label,
             )
+        path_order_errors: list[str] = []
+        if not legacy_compat and parser.path_order:
+            path_order_errors = learning_path_order_errors(parser.path_order, architecture)
+            for issue in path_order_errors:
+                add_error(result, "RENDER_PATH_ORDER_INVALID: %s" % issue, file=html_label)
+        elif not legacy_compat and node_ids:
+            add_error(
+                result,
+                "RENDER_PATH_ORDER_MISSING: learning-path-list items must declare data-path-node-id",
+                file=html_label,
+            )
+        report["path_order_errors"] = path_order_errors
         styles = "".join(parser.styles)
         responsive = parser.viewport and styles.count("@media") >= 2
         feature_status = {}
         for feature in STATIC_FEATURES:
             feature_status[feature] = "PASS" if parser.features.count(feature) else "FAIL"
+        if path_order_errors or (not legacy_compat and node_ids and not parser.path_order):
+            feature_status["H08"] = "FAIL"
         for feature in FEATURES:
             count = parser.features.count(feature)
             if count > 1:
@@ -1060,7 +1033,7 @@ def main(argv: list[str] | None = None) -> int:
                 add_error(result, "RENDER_BROWSER_EVIDENCE_UNREADABLE", file=str(args.browser_evidence))
                 browser_evidence_status = "UNREADABLE"
             else:
-                evidence, _ = read_json_strict(args.browser_evidence)
+                evidence, evidence_file = read_json_strict(args.browser_evidence)
                 if not isinstance(evidence, dict):
                     add_error(result, "RENDER_BROWSER_EVIDENCE_INVALID: evidence must be a JSON object", file=str(args.browser_evidence))
                     browser_evidence_status = "INVALID"
@@ -1079,44 +1052,32 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     browser_evidence_status = "STALE"
                 else:
+                    problem = browser_problem(evidence, cycle.text.get("map"), architecture, historical=legacy_compat)
+                    try:
+                        evidence_path = args.browser_evidence.resolve().relative_to(cycle.path.resolve()).as_posix()
+                    except ValueError:
+                        evidence_path = args.browser_evidence.resolve().as_posix()
+                        if not external_report:
+                            problem = "browser evidence must be inside the cycle"
                     results = evidence.get("features")
-                    if not isinstance(results, dict):
-                        add_error(
-                            result,
-                            "RENDER_BROWSER_EVIDENCE_INVALID: features must be an object",
-                            file=str(args.browser_evidence),
-                        )
+                    if not isinstance(results, dict) or any(
+                        not isinstance(v, str) or v not in VALID_FEATURE_VALUES for v in results.values()
+                    ):
+                        problem = "invalid browser features"
+                    if problem:
+                        add_error(result, "RENDER_BROWSER_EVIDENCE_INVALID: " + problem, file=evidence_path)
                         browser_evidence_status = "INVALID"
                     else:
+                        assert isinstance(results, dict)
                         for feature in FEATURES:
-                            value = results.get(feature)
-                            if value in VALID_FEATURE_VALUES:
-                                feature_status[feature] = value
-                            elif value is not None:
-                                add_error(
-                                    result,
-                                    "RENDER_BROWSER_FEATURE_UNKNOWN: %s=%r" % (feature, value),
-                                    file=str(args.browser_evidence),
-                                )
-                        if results.get("H10") == "PASS":
-                            raw_viewports = evidence.get("viewports")
-                            covered = set(raw_viewports) if isinstance(raw_viewports, list) else set()
-                            missing_viewports = [item for item in REQUIRED_VIEWPORTS if item not in covered]
-                            if missing_viewports:
-                                feature_status["H10"] = "FAIL"
-                                add_error(
-                                    result,
-                                    "RENDER_BROWSER_VIEWPORT_MISSING: %s" % ", ".join(missing_viewports),
-                                    file=str(args.browser_evidence),
-                                )
-                        try:
-                            evidence_path = args.browser_evidence.resolve().relative_to(cycle.path.resolve()).as_posix()
-                        except ValueError:
-                            evidence_path = args.browser_evidence.as_posix()
+                            if feature not in results:
+                                continue
+                            if feature in BROWSER_FEATURES:
+                                feature_status[feature] = results[feature]
+                            elif results[feature] == "FAIL":
+                                feature_status[feature] = "FAIL"
                         report["browser_evidence_file"] = {
-                            "path": evidence_path,
-                            "sha256": sha256_file(args.browser_evidence),
-                            "bytes": args.browser_evidence.stat().st_size,
+                            "path": evidence_path, "sha256": evidence_file.sha256, "bytes": evidence_file.size,
                         }
                         report["browser_evidence"] = evidence
                         report["execution"] = "STATIC_AND_BROWSER"
@@ -1132,10 +1093,19 @@ def main(argv: list[str] | None = None) -> int:
             add_error(result, "RENDER_UNSAFE_ATTRIBUTE: event handler", file=html_label)
         for navigation in sorted(set(parser.meta_navigation)):
             add_error(result, "RENDER_META_NAVIGATION: %s" % navigation, file=html_label)
-        if len(parser.csp_values) != 1 or parser.csp_values[0] != EXPECTED_CSP:
+        runtime_scripts = [record for record in parser.scripts if not record.attributes]
+        runtime_hash = (
+            hashlib.sha256(runtime_scripts[0].content.encode("utf-8")).hexdigest().upper()
+            if len(runtime_scripts) == 1
+            else None
+        )
+        expected_csps = _expected_csps_for_runtime(runtime_hash, legacy_compat=legacy_compat)
+        csp_ok = len(parser.csp_values) == 1 and parser.csp_values[0] in expected_csps
+        expected_csp = parser.csp_values[0] if csp_ok else expected_csps[0]
+        if not csp_ok:
             add_error(
                 result,
-                "RENDER_CSP_CONTRACT_INVALID: expected exactly one exact builder CSP meta element",
+                "RENDER_CSP_CONTRACT_INVALID: expected exactly one CSP meta element matching the runtime script contract",
                 file=html_label,
             )
         for tag, attribute_name, reason in sorted(set(parser.url_violations)):
@@ -1183,9 +1153,9 @@ def main(argv: list[str] | None = None) -> int:
         report["unclosed_script_count"] = sum(not record.closed for record in parser.scripts)
         report["meta_navigation"] = sorted(set(parser.meta_navigation))
         report["csp_contract"] = {
-            "expected": EXPECTED_CSP,
+            "expected": expected_csp,
             "observed": parser.csp_values,
-            "ok": len(parser.csp_values) == 1 and parser.csp_values[0] == EXPECTED_CSP,
+            "ok": csp_ok,
         }
         report["css_violations"] = [
             {"source": source, "reason": reason}

@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:acceptance:1.0",
+  "title": "acceptance",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "request_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "accepted_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "decision": {
+      "enum": [
+        "ACCEPTED",
+        "REJECTED"
+      ]
+    },
+    "report_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "verdict": {
+      "enum": [
+        "PASS",
+        "NEEDS_REVISION",
+        "BLOCKED",
+        "INCONCLUSIVE"
+      ]
+    },
+    "scores_total": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "input_hashes": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/review_hashes"
+    },
+    "calibration": {
+      "anyOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "transaction_id": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    },
+    "report_verdict": {
+      "enum": [
+        "PASS",
+        "NEEDS_REVISION",
+        "BLOCKED",
+        "INCONCLUSIVE"
+      ]
+    },
+    "review_profile": {
+      "enum": [
+        "LITE_SINGLE_REVIEW",
+        "STANDARD_DUAL_REVIEW",
+        "DEEP_SHARDED_DUAL_REVIEW"
+      ]
+    },
+    "review_type": {
+      "enum": [
+        "BLIND_REVIEW",
+        "CLOSURE_AUDIT",
+        "ARCHITECTURE_REVIEW"
+      ]
+    },
+    "request_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "request_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "report_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "base_manifest_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "base_workflow_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "base_binding_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "scope_score": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/rational"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "review_scope": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "SHARD",
+            "GLOBAL"
+          ]
+        },
+        "shard_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "request_id",
+    "accepted_at",
+    "decision",
+    "report_sha256",
+    "verdict",
+    "scores_total",
+    "input_hashes"
+  ],
+  "additionalProperties": false
+}

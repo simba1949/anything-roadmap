@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:anything-roadmap:schema:learning-map-metadata:1.0",
+  "title": "learning-map-metadata",
+  "$comment": "anything-roadmap production contract (schema_version 1.0).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "release_cycle_id": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "requirements_sha256": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "architecture_sha256": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "learning_map_sha256": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "html_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "html_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "html_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "html_location": {
+      "enum": [
+        "release-root",
+        "project-root",
+        "cycle"
+      ]
+    },
+    "raw_html_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "raw_html_sha256": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/sha256"
+    },
+    "raw_html_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "raw_html_written": {
+      "type": "boolean"
+    },
+    "review_status": {
+      "enum": [
+        "G3_PASS",
+        "FIXTURE_DEMO"
+      ]
+    },
+    "review_request_id": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "review_report_id": {
+      "anyOf": [
+        {
+          "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "node_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "claim_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "generator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "built_at": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/timestamp"
+    },
+    "reused_from": {
+      "$ref": "urn:anything-roadmap:schema:common:1.0#/$defs/id"
+    }
+  },
+  "required": [
+    "schema_version",
+    "requirements_sha256",
+    "architecture_sha256",
+    "learning_map_sha256",
+    "html_sha256",
+    "html_bytes",
+    "html_path",
+    "review_status",
+    "generator",
+    "built_at"
+  ],
+  "additionalProperties": false
+}

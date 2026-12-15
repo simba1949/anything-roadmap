@@ -10,6 +10,7 @@
   - `examples/`：正式交付的案例与不可变历史版本目录。
   - `docs/`：`docs/design-log/DESIGN-LOG-0.0.1.md` 保存汇总后的设计决策及理由。
   - `scripts/`：仓库级开发封装与 Skill 分发构建/校验脚本。
+  - `tests/`：常驻确定性回归与验收测试的唯一源码位置；测试源码属于产品交付资产，临时复验副本不得替代根 `tests/`。
 - **禁止污染约束**：
   - 不得在仓库根目录创建 `tmp/`、`.agents/` 或测试锁文件（如 `skills-lock.json`）。
   - 执行 `npx skills add` 实装验证时，必须在 `temp/` 下的隔离宿主目录进行，不得写入宿主全局 Skill 安装位置。
@@ -59,11 +60,13 @@
 
 - 开发、验证或临时测试产生的临时文件、脚本、缓存与运行产物统一存放于仓库根目录的 `temp/`（已被 `.gitignore` 忽略），验收收口后可整体清理。
 - 在 PowerShell 中，一律通过 `scripts/dev-python.ps1` 运行仓库内的 Python 脚本与 `pytest`；使用其他 shell 时，须将 `PYTHONPYCACHEPREFIX` 设置为仓库内 `temp/pycache/` 的绝对路径。
-- 当前工作树默认不包含测试目录 `temp/tests/`；如需从历史基线恢复并运行 `pytest`，显式指定缓存与临时目录：
+- 常驻测试位于仓库根 `tests/`；运行 `pytest` 时显式指定缓存与临时目录：
 
 ```powershell
-.\scripts\dev-python.ps1 -X utf8 -m pytest temp/tests -q -o cache_dir=temp/pytest-cache --basetemp temp/pytest-runs
+.\scripts\dev-python.ps1 -X utf8 -m pytest tests -q -o cache_dir=temp/pytest-cache --basetemp temp/pytest-runs
 ```
+
+- `temp/tests/` 仅用于从历史基线恢复的临时复验，不替代常驻 `tests/`；恢复时同样显式隔离缓存与临时目录。
 
 ## 6. 任务交付与独立复验协议
 
